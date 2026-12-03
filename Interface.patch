@@ -1,0 +1,1080 @@
+--- a/Sources/KTVPro/ContentView.swift
++++ b/Sources/KTVPro/ContentView.swift
+@@ -17,9 +17,10 @@
+     @State private var lyricNavigator = false
+     @State private var musicDLSearch = false
+     @State private var requestedPunch: (Take, PracticeRange)?
++    @State private var page = StudioPage.home
+     @State private var focusStage = false
+     @AppStorage("autoFocusStageOnRecord") private var autoFocusStageOnRecord = false
+-    @AppStorage("stageVisualMode") private var visualModeRaw = StageVisualMode.flowerMascot.rawValue
++    @AppStorage("stageVisualMode") private var visualModeRaw = StageVisualMode.ambient.rawValue
+     @State private var autoFocusedDuringTake = false
+     @State private var editingPhotoMouth = false
+     @State private var photoEditorStartInCrop = false
+@@ -32,47 +33,64 @@
+ 
+     var body: some View {
+         VStack(spacing: 0) {
+-            header
+-            StudioTheme.separator.frame(height: 1)
+-            HStack(spacing: 0) {
+-                if !focusStage {
+-                    LibrarySidebar(model: model, accent: accent, reviewTake: { takeReview = model.beginTakeReview($0) }, openFiveSing: {
+-                        fiveSing.onAdded = { [weak model] song in model?.downloadedSongAdded(song) }
+-                        fiveSing.show()
+-                    }, openMusicDL: {
+-                        if model.isPlaying { model.togglePlayback() }
+-                        model.stopTakePlayback()
+-                        musicDLSearch = true
+-                    })
+-                    .frame(width: 288)
+-                    .transition(.move(edge: .leading).combined(with: .opacity))
+-                    StudioTheme.separator.frame(width: 1)
+-                }
+-                VStack(spacing: 0) {
+-                    if !focusStage {
+-                        mediaSources
+-                            .transition(.opacity)
+-                    }
+-                    videoWorkspace
+-                    transport
+-                }
+-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+-                .layoutPriority(1)
+-                if !focusStage {
+-                    StudioTheme.separator.frame(width: 1)
+-                    inspector
+-                        .frame(width: 294)
+-                        .transition(.move(edge: .trailing).combined(with: .opacity))
+-                }
+-            }
+-            .animation(reduceMotion ? nil : StudioTheme.stageSpring, value: focusStage)
+-            StudioTheme.separator.frame(height: 1)
+-            footer
+-        }
+-        .background(StudioTheme.chrome)
+-        .preferredColorScheme(.dark)
+-        .tint(accent)
+-        .frame(minWidth: 1060, minHeight: 740)
++            if focusStage { videoWorkspace; transport }
++            else {
++                HStack(spacing:12) {
++                    Image(systemName:"waveform").accessibilityHidden(true)
++                    Text("录唱 · 阿乡版").font(StudioTheme.title(22)).accessibilityAddTraits(.isHeader)
++                    Spacer()
++                    if page == .home {
++                        Menu { Button("导入伴奏…"){model.importAccompaniment()}.keyboardShortcut("o")
++                            Button("导入歌词…"){model.importLyrics()}.keyboardShortcut("l")
++                            Button("搜索歌词…",action:openLyricSearch).disabled(!model.canSearchLyrics)
++                            Button("导入 MV…"){model.importVideo()}.keyboardShortcut("o",modifiers:[.command,.shift])
++                            Button("打开练唱舞台"){toggleFocusStage(true)}
++                        } label:{Image(systemName:"ellipsis.circle").font(.system(size:18))}
++                        .menuStyle(.borderlessButton).fixedSize().accessibilityLabel("更多录唱工具").help("更多录唱工具").disabled(model.busy)
++                    } else if page == .songs {
++                        Button {model.importAccompaniment()} label:{Label("导入伴奏",systemImage:"plus")}
++                            .buttonStyle(.plain).disabled(model.busy || model.loadingMedia)
++                    }
++                }.padding(.horizontal,36).frame(height:60)
++                Divider()
++                Group {
++                    switch page {
++                    case .home:
++                        StudioHome(model:model,chooseSong:{page = .songs},openStage:{toggleFocusStage(true)},openDevices:{page = .devices}) { take in
++                            studioTake=model.beginTakeReview(take)
++                        }
++                        .onDrop(of:[UTType.fileURL],isTargeted:$isDropping) { providers in
++                            guard !model.busy,!model.loadingMedia,let p=providers.first else{return false}
++                            _=p.loadObject(ofClass:URL.self){url,_ in if let url {Task{@MainActor in handleDroppedFile(url)}}};return true
++                        }
++                    case .songs,.takes:
++                        LibrarySidebar(model:model,accent:accent,reviewTake:{takeReview=model.beginTakeReview($0)},openFiveSing:{
++                            fiveSing.onAdded={ [weak model] song in model?.downloadedSongAdded(song) };fiveSing.show()
++                        },openMusicDL:{ if model.isPlaying {model.togglePlayback()};model.stopTakePlayback();musicDLSearch=true },
++                        section:page == .songs ? .songs : .takes,didChoose:{page = .home})
++                        .id(page)
++                    case .devices: inspector
++                    }
++                }.frame(maxWidth:.infinity,maxHeight:.infinity)
++                if let progress=model.accompanimentProgress,let name=model.separatingModel?.rawValue {extractionStatus(progress,name:name).padding(.horizontal,36).padding(.bottom,8)}
++                Divider()
++                HStack(spacing:24) {
++                    ForEach(StudioPage.allCases,id:\.self) { tab in
++                        Button {page=tab} label:{
++                            HStack(spacing:7) {Image(systemName:tab.symbol).font(.system(size:16,weight:.regular));Text(tab.rawValue)}
++                                .padding(.horizontal,6).frame(height:48)
++                                .overlay(alignment:.bottom){if page==tab {Rectangle().fill(accent).frame(height:2)}}
++                        }.buttonStyle(.plain).accessibilityLabel(tab.rawValue)
++                            .accessibilityAddTraits(tab==page ? .isSelected : []).disabled(model.isRecording || model.isRecordArmed || model.isFinalizing)
++                    }
++                    Spacer()
++                }.padding(.horizontal,34)
++            }
++        }
++        .background(StudioTheme.canvas)
++        .foregroundStyle(StudioTheme.ink)
++        .preferredColorScheme(.light).tint(StudioTheme.accent)
++        .frame(minWidth:760,minHeight:580)
+         .onKeyPress(.escape) {
+             guard focusStage else { return .ignored }
+             toggleFocusStage(false)
+@@ -153,70 +171,6 @@
+         if !enabled { autoFocusedDuringTake = false }
+         if reduceMotion { focusStage = enabled }
+         else { withAnimation(StudioTheme.stageSpring) { focusStage = enabled } }
+-    }
+-
+-    private var header: some View {
+-        HStack(spacing: 12) {
+-            if let icon = StudioTheme.appIcon {
+-                Image(nsImage: icon).resizable().interpolation(.high)
+-                    .frame(width: 39, height: 39).accessibilityHidden(true)
+-            }
+-            VStack(alignment: .leading, spacing: 1) {
+-                Text("KTake").font(.system(size: 24, weight: .bold, design: .rounded))
+-                Text("录唱工作台").font(.system(size: 11)).foregroundStyle(.secondary)
+-            }
+-            Spacer()
+-            if model.isRecording {
+-                HStack(spacing: 7) {
+-                    Image(systemName: "circle.fill").font(.system(size: 8))
+-                        .symbolEffect(.pulse, options: .repeating, isActive: !reduceMotion)
+-                        .accessibilityHidden(true)
+-                    Text("录制中  \(timeLabel(model.recordingSeconds))").monospacedDigit()
+-                }.font(.system(size: 12, weight: .medium)).foregroundStyle(StudioTheme.live)
+-                    .transition(.opacity)
+-            } else {
+-                Text(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "")
+-                    .font(.system(size: 11, design: .monospaced)).foregroundStyle(.tertiary)
+-            }
+-            Button { model.importLyrics() } label: { Label("歌词", systemImage: "text.alignleft").padding(.vertical, 4) }
+-                .disabled(model.busy || model.loadingMedia).keyboardShortcut("l", modifiers: .command)
+-                .help("导入本地 LRC 歌词")
+-            Button(action: openLyricSearch) {
+-                Label("搜歌词", systemImage: "magnifyingglass").padding(.vertical, 4)
+-            }.disabled(!model.canSearchLyrics).help("从 LRCLIB 搜索歌词")
+-            Button { model.importVideo() } label: {
+-                Label("MV", systemImage: "film").padding(.vertical, 4)
+-            }.disabled(model.busy || model.loadingMedia).keyboardShortcut("o", modifiers: [.command, .shift])
+-            Button { model.importAccompaniment() } label: {
+-                Label("导入伴奏", systemImage: "plus")
+-                    .font(.system(size: 12, weight: .semibold))
+-                    .padding(.horizontal, 12).frame(height: 31)
+-            }.buttonStyle(StudioActionStyle())
+-                .disabled(model.busy || model.loadingMedia).keyboardShortcut("o", modifiers: .command)
+-        }
+-        .padding(.horizontal, 22).padding(.vertical, 13)
+-        .animation(reduceMotion ? nil : StudioTheme.quick, value: model.isRecording)
+-    }
+-
+-    private var mediaSources: some View {
+-        HStack(spacing: 18) {
+-            sourceLabel("伴奏", url: model.accompanimentURL, empty: "未导入", clear: model.clearAccompaniment)
+-            sourceLabel("MV", url: model.mediaURL, empty: "可选", clear: model.clearVideo)
+-            sourceLabel("歌词", url: model.lyricsURL, empty: "LRC · 可选", clear: model.clearLyrics)
+-        }.padding(.horizontal, 22).padding(.vertical, 12).background(StudioTheme.library)
+-    }
+-
+-    private func sourceLabel(_ title: String, url: URL?, empty: String, clear: @escaping () -> Void) -> some View {
+-        HStack(spacing: 7) {
+-            Text(title).foregroundStyle(.tertiary)
+-            Text(url?.lastPathComponent ?? empty).foregroundStyle(url == nil ? .tertiary : .secondary)
+-                .lineLimit(1).truncationMode(.middle).help(url?.path ?? empty)
+-            Spacer(minLength: 0)
+-            if url != nil {
+-                Button(action: clear) { Image(systemName: "xmark.circle.fill").foregroundStyle(.tertiary) }
+-                    .buttonStyle(.plain).disabled(model.busy || model.loadingMedia).help("移除\(title)")
+-            }
+-        }.font(.system(size: 10)).frame(maxWidth: .infinity)
+     }
+ 
+     private func pickStagePhoto() {
+@@ -274,24 +228,7 @@
+                             StageLyricDisplay(model: model, compact: compactLyrics, focusStage: focusStage,
+                                               upperFocus: upperFocusLyrics, searchLyrics: openLyricSearch)
+                                 .frame(height: model.showsVideo ? min(focusStage ? 310 : 276, max(180, stage.size.height * (focusStage ? 0.42 : 0.44))) : nil)
+-                                .background {
+-                                    if model.showsVideo {
+-                                        LinearGradient(
+-                                            stops: [
+-                                                .init(color: StudioTheme.canvas.opacity(0.15), location: 0),
+-                                                .init(color: StudioTheme.canvas.opacity(0.76), location: 0.22),
+-                                                .init(color: StudioTheme.canvas.opacity(0.92), location: 1)
+-                                            ],
+-                                            startPoint: .top,
+-                                            endPoint: .bottom
+-                                        )
+-                                    }
+-                                }
+-                        }
+-                        if model.microphoneEnabled || model.isTestingMic {
+-                            VocalEnergyRibbon(model: model, compact: model.showsVideo, focusStage: focusStage)
+-                                .padding(.bottom, 6)
+-                                .transition(.opacity)
++                                .background(StudioTheme.canvas)
+                         }
+                     }
+                     .padding(.top, model.showsVideo ? 0 : 48)
+@@ -330,10 +267,10 @@
+                             }
+                         }
+                         VStack(spacing: 8) {
+-                            Text("导入伴奏，开始录唱").font(.system(size: 24, weight: .medium, design: .rounded))
+-                            Text("搭配 MV 画面，或使用 LRC 同步歌词").font(.system(size: 13)).foregroundStyle(.secondary)
++                            Text("选择伴奏").font(.system(size: 24, weight: .medium, design: .rounded))
++
+                         }
+-                        Text("拖入音频、MV、LRC 或照片文件").font(.system(size: 10)).foregroundStyle(.tertiary)
++
+                     }
+                 }
+                 .overlay(alignment: .bottom) {
+@@ -351,7 +288,7 @@
+                         if visualMode == .flowerMascot {
+                             FlowerSingerView(model: model, mini: true, focusStage: focusStage)
+                                 .frame(width: 118, height: 118)
+-                                .background(.ultraThinMaterial.opacity(0.32), in: Circle())
++                                .background(StudioTheme.canvas, in: Circle())
+                                 .overlay { Circle().strokeBorder(StudioTheme.separator) }
+                                 .padding(.trailing, 18)
+                                 .padding(.bottom, (model.microphoneEnabled || model.isTestingMic) ? 34 : 14)
+@@ -375,7 +312,7 @@
+                         .font(.system(size: 10, weight: .semibold))
+                         .foregroundStyle(model.showsVideo ? .white : accent)
+                         .padding(.horizontal, 8).padding(.vertical, 5)
+-                        .background(model.showsVideo ? .black.opacity(0.6) : accent.opacity(0.11), in: Capsule())
++                        .background(model.showsVideo ? StudioTheme.ink : StudioTheme.inset, in: Capsule())
+                     if model.microphoneEnabled {
+                         VocalZoneBadge(meter: model.meter, isRecording: model.isRecording)
+                             .transition(.opacity)
+@@ -426,14 +363,14 @@
+                             .font(.system(size: 10, weight: .semibold))
+                             .foregroundStyle(selected ? StudioTheme.lyricGlow : .secondary)
+                             .padding(.horizontal, 8).padding(.vertical, 4)
+-                            .background(selected ? accent.opacity(0.22) : .clear, in: Capsule())
++                            .background(selected ? StudioTheme.inset : .clear, in: Capsule())
+                     }
+                     .buttonStyle(.plain)
+                     .help("切换到「\(mode.label)」")
+                 }
+             }
+             .padding(2)
+-            .background(Color.white.opacity(0.06), in: Capsule())
++            .background(StudioTheme.inset, in: Capsule())
+             .overlay { Capsule().strokeBorder(StudioTheme.separator) }
+ 
+             Button {
+@@ -444,7 +381,7 @@
+                     .font(.system(size: 10, weight: .semibold))
+                     .foregroundStyle(focusStage ? StudioTheme.lyricGlow : .secondary)
+                     .padding(.horizontal, 9).padding(.vertical, 5)
+-                    .background(focusStage ? accent.opacity(0.20) : Color.white.opacity(0.07), in: Capsule())
++                    .background(focusStage ? StudioTheme.inset : StudioTheme.canvas, in: Capsule())
+                     .overlay {
+                         Capsule().strokeBorder(focusStage ? accent.opacity(0.45) : StudioTheme.separator)
+                     }
+@@ -468,7 +405,7 @@
+                     .font(.system(size: 10, weight: .semibold))
+                     .foregroundStyle(autoFocusStageOnRecord ? accent : .secondary)
+                     .frame(width: 24, height: 22)
+-                    .background(autoFocusStageOnRecord ? accent.opacity(0.14) : Color.white.opacity(0.06), in: Circle())
++                    .background(autoFocusStageOnRecord ? StudioTheme.inset : StudioTheme.inset, in: Circle())
+                     .overlay { Circle().strokeBorder(StudioTheme.separator) }
+             }
+             .menuStyle(.borderlessButton)
+@@ -489,7 +426,7 @@
+                     Text("准备开录").font(.callout.weight(.medium))
+                 }
+                 .frame(width: 142, height: 126)
+-                .background(StudioTheme.chrome.opacity(0.96), in: RoundedRectangle(cornerRadius: 19))
++                .background(StudioTheme.canvas, in: RoundedRectangle(cornerRadius: 19))
+                 .overlay { RoundedRectangle(cornerRadius: 19).strokeBorder(StudioTheme.separator) }
+                 .accessibilityLabel("\(count) 秒后开始录音")
+                 .transition(.opacity)
+@@ -509,10 +446,10 @@
+                         .font(.system(size: 11)).foregroundStyle(.secondary)
+                 }
+                 Spacer(minLength: 12)
+-                Button { model.seek(to: 0) } label: { Image(systemName: "backward.end.fill").frame(width: 25, height: 30) }
++                Button { model.seek(to: 0) } label: { Image(systemName: "backward.end").frame(width: 25, height: 30) }
+                     .buttonStyle(.plain).disabled(!model.mediaReady || model.busy).help("回到开头")
+                 Button { model.togglePlayback() } label: {
+-                    Image(systemName: model.isPlaying ? "pause.fill" : "play.fill").font(.system(size: 18))
++                    Image(systemName: model.isPlaying ? "pause" : "play").font(.system(size: 18))
+                         .frame(width: 43, height: 43)
+                 }.buttonStyle(StudioActionStyle(cornerRadius: 22))
+                     .accessibilityLabel(model.isPlaying ? "暂停" : "播放")
+@@ -531,7 +468,7 @@
+                     else { model.startRecording() }
+                 } label: {
+                     HStack(spacing: 8) {
+-                        Image(systemName: model.isRecording ? "stop.fill" : "record.circle")
++                        Image(systemName: model.isRecording ? "stop" : "record.circle")
+                         Text(model.isFinalizing ? "保存中…" : model.isRecording ? "结束录音" :
+                              model.isRecordArmed ? "取消准备" : model.punchRange != nil ? "开始补录" : "开始录音")
+                     }.font(.system(size: 13, weight: .semibold)).frame(width: 118, height: 43)
+@@ -663,7 +600,7 @@
+                     } label: {
+                         HStack(spacing: 8) {
+                             if model.enablingMicrophone { ProgressView().controlSize(.mini) }
+-                            else { Image(systemName: model.microphoneEnabled ? "mic.fill" : "mic") }
++                            else { Image(systemName: model.microphoneEnabled ? "mic" : "mic") }
+                             Text(model.enablingMicrophone ? "正在准备…" : model.microphoneEnabled ? "关闭麦克风" : "启用麦克风")
+                         }.font(.system(size: 12, weight: .medium)).frame(maxWidth: .infinity).frame(height: 34)
+                     }.buttonStyle(StudioActionStyle())
+@@ -689,7 +626,7 @@
+                         Text("0")
+                     }.font(.system(size: 9, design: .monospaced)).foregroundStyle(.tertiary)
+                     if model.meter.clipUntil > ProcessInfo.processInfo.systemUptime {
+-                        Text("输入过载，请调低声卡增益").font(.system(size: 10)).foregroundStyle(StudioTheme.live)
++                        Text("输入过载，请调低麦克风增益").font(.system(size: 10)).foregroundStyle(StudioTheme.live)
+                     }
+                     if model.isTestingMic || model.isFinishingMicTest {
+                         Label(model.isTestingMic ? "试音中 · 还剩 \(model.micTestRemaining) 秒" : "正在准备试音回放…",
+@@ -699,7 +636,7 @@
+                         Text(result.summary).font(.caption)
+                             .foregroundStyle(result.level.nearClipping || result.frames == 0 ? StudioTheme.amber : .secondary)
+                             .fixedSize(horizontal: false, vertical: true)
+-                        Button(model.playingMicTest ? "停止试音回听" : "回听试音", systemImage: model.playingMicTest ? "stop.fill" : "play.fill") {
++                        Button(model.playingMicTest ? "停止试音回听" : "回听试音", systemImage: model.playingMicTest ? "stop" : "play") {
+                             model.toggleMicTestPlayback()
+                         }.disabled(model.busy || result.frames == 0)
+                     }
+@@ -720,12 +657,11 @@
+                     effectSlider("压缩", value: $model.compression, range: 0...1, label: "\(Int(model.compression * 100))%")
+                     effectSlider("混响", value: $model.reverb, range: 0...45, label: "\(Int(model.reverb))%")
+                     VocalTuningControls(tuning: $model.vocalTuning)
+-                    Text("效果只用于监听，录音保存原始人声。")
+-                        .font(.system(size: 10)).foregroundStyle(.tertiary)
++                    StudioHint(text:"监听效果只影响耳机，录音保存原始人声。")
+                 }
+                 Divider()
+                 effectSlider(model.accompanimentURL != nil ? "伴奏音量" : "MV 音量", value: $model.videoVolume, range: 0...1, label: "\(Int(model.videoVolume * 100))%")
+-            }.padding(22)
++            }.frame(maxWidth:650,alignment:.leading).padding(28).frame(maxWidth:.infinity)
+         }.background(StudioTheme.inspector)
+     }
+ 
+--- a/Sources/KTVPro/FiveSingBrowser.swift
++++ b/Sources/KTVPro/FiveSingBrowser.swift
+@@ -288,6 +288,6 @@
+         .frame(minWidth: 960, minHeight: 680)
+         .background(StudioTheme.chrome)
+         .tint(StudioTheme.accent)
+-        .preferredColorScheme(.dark)
+-    }
+-}
++        .preferredColorScheme(.light)
++    }
++}
+--- a/Sources/KTVPro/FlowerSingerView.swift
++++ b/Sources/KTVPro/FlowerSingerView.swift
+@@ -253,7 +253,7 @@
+                     .foregroundStyle(.secondary)
+                     .padding(.horizontal, 10)
+                     .padding(.vertical, 4)
+-                    .background(.ultraThinMaterial.opacity(0.45), in: Capsule())
++                    .background(StudioTheme.canvas, in: Capsule())
+                     .overlay { Capsule().strokeBorder(StudioTheme.separator) }
+                     .padding(.bottom, 2)
+                     .allowsHitTesting(false)
+@@ -267,20 +267,9 @@
+         let center = CGPoint(x: size.width * 0.5, y: size.height * (mini ? 0.50 : 0.49))
+         let inkWidth = max(1.8, unit * 0.048)
+ 
+-        // Warm soft studio spotlight halo behind the flower so black ink & coral petals pop on dark canvas.
+-        let haloRadius = unit * (1.72 + CGFloat(mascot.petalBloom) * 0.24)
+         let haloAlpha = (mini ? 0.16 : 0.18) + mascot.energy * 0.16
+         let haloColor = mascot.clipStartle > 0.2 ? StudioTheme.live : StudioTheme.lyric
+-        let haloGrad = Gradient(stops: [
+-            .init(color: haloColor.opacity(haloAlpha), location: 0),
+-            .init(color: StudioTheme.accent.opacity(haloAlpha * 0.42), location: 0.46),
+-            .init(color: .clear, location: 1)
+-        ])
+-        context.fill(
+-            Path(ellipseIn: CGRect(x: center.x - haloRadius, y: center.y - haloRadius * 0.92,
+-                                   width: haloRadius * 2, height: haloRadius * 1.84)),
+-            with: .radialGradient(haloGrad, center: center, startRadius: 0, endRadius: haloRadius)
+-        )
++
+ 
+         // Subtle pulse ring when singing loudly.
+         if !mini && mascot.mouthOpen > 0.18 {
+@@ -355,10 +344,7 @@
+         )
+         bodyPath.closeSubpath()
+ 
+-        let bodyGrad = Gradient(colors: [Self.bodyYellow, Self.bodyShade])
+-        context.fill(bodyPath, with: .linearGradient(bodyGrad,
+-                                                     startPoint: CGPoint(x: 0, y: -h * 0.6),
+-                                                     endPoint: CGPoint(x: 0, y: h * 0.85)))
++        context.fill(bodyPath, with: .color(Self.bodyYellow))
+ 
+         // Hand-inked outer side curves (open at the bottom just like the original drawing).
+         var outline = Path()
+@@ -411,10 +397,7 @@
+                 )
+                 petal.closeSubpath()
+ 
+-                let grad = Gradient(colors: [Self.petalDeep, Self.petalFill, Self.petalFill])
+-                layer.fill(petal, with: .linearGradient(grad,
+-                                                        startPoint: CGPoint(x: 0, y: 0),
+-                                                        endPoint: CGPoint(x: len, y: 0)))
++                layer.fill(petal, with: .color(Self.petalFill))
+                 layer.stroke(petal, with: .color(Self.inkColor),
+                              style: StrokeStyle(lineWidth: inkWidth * 0.95, lineCap: .round, lineJoin: .round))
+ 
+--- a/Sources/KTVPro/KTVProApp.swift
++++ b/Sources/KTVPro/KTVProApp.swift
+@@ -20,7 +20,7 @@
+     @State private var storageError: String?
+ 
+     var body: some Scene {
+-        Window("声笺录唱", id: "studio") {
++        Window("录唱 · 阿乡版", id: "studio") {
+             Group {
+                 if let model {
+                     ContentView(model: model)
+@@ -33,12 +33,12 @@
+                         Button("重新检查") { Task { await loadSession() } }
+                     }
+                 } else {
+-                    ProgressView(StorageLocations.pendingDataMigration == nil ? "正在打开 KTake…" : "正在复制曲库和录音…")
++                    ProgressView(StorageLocations.pendingDataMigration == nil ? "正在打开录唱…" : "正在复制曲库和录音…")
+                 }
+             }
+             .task { await loadSession() }
+         }
+-        .defaultSize(width: 1240, height: 840)
++        .defaultSize(width: 940, height: 710)
+         .windowResizability(.contentMinSize)
+         .commands {
+             CommandGroup(replacing: .newItem) { }
+@@ -49,7 +49,7 @@
+             }
+         }
+         Settings {
+-            if let model { StorageSettingsView(model: model) }
++            if let model { StorageSettingsView(model: model).preferredColorScheme(.light) }
+         }
+     }
+ 
+--- a/Sources/KTVPro/LibrarySidebar.swift
++++ b/Sources/KTVPro/LibrarySidebar.swift
+@@ -7,7 +7,8 @@
+     let reviewTake: (Take) -> Void
+     let openFiveSing: () -> Void
+     let openMusicDL: () -> Void
+-    @State private var section: Section = .songs
++    let section: Section
++    let didChoose: () -> Void
+     @State private var songQuery = ""
+     @State private var takeQuery = ""
+     @State private var songOrder: SongOrder = .recent
+@@ -18,7 +19,7 @@
+     @State private var editingNote: Take?
+     @State private var garageBandExport: GarageBandExportRequest?
+ 
+-    private enum Section: Hashable { case songs, takes }
++    enum Section: Hashable { case songs, takes }
+     private enum SongOrder: String, CaseIterable { case recent = "最近加入", title = "歌名", artist = "歌手" }
+     private enum Removal: Identifiable {
+         case song(LibrarySong, moveFiles: Bool)
+@@ -45,7 +46,7 @@
+         .background(StudioTheme.library)
+         .onReceive(model.$songs) { updateSongs($0) }
+         .onReceive(model.didImportAccompaniment) { id in
+-            section = .songs
++            guard section == .songs else { return }
+             if let song = model.songs.first(where: { $0.id == id }), !matches([song.title, song.artist], tokens: searchTokens(songQuery)) {
+                 songQuery = ""
+             }
+@@ -66,11 +67,6 @@
+ 
+     private var controls: some View {
+         VStack(spacing: 12) {
+-            Picker("资料库", selection: $section) {
+-                Text("曲库").tag(Section.songs)
+-                Text("我的录音").tag(Section.takes)
+-            }.pickerStyle(.segmented).labelsHidden()
+-
+             HStack(spacing: 8) {
+                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                 TextField(section == .songs ? "搜索歌名或歌手" : "搜索录音", text: query)
+@@ -164,7 +160,7 @@
+         let version = model.libraryAudioVersion(for: song.id)
+         return HStack(spacing: 2) {
+             Button {
+-                if !selected { model.selectSong(song.id) }
++                if !selected { model.selectSong(song.id) }; didChoose()
+             } label: {
+                 HStack(spacing: 8) {
+                     Image(systemName: selected ? "waveform" : song.musicDL != nil ? "music.note.list" : "music.note")
+@@ -217,9 +213,9 @@
+             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+             .accessibilityLabel("曲目操作：\(song.title)").help("曲目操作")
+         }
+-        .background(selected ? accent.opacity(0.105) : .clear, in: RoundedRectangle(cornerRadius: 8))
++        .overlay(alignment:.bottom) { Divider() }
+         .overlay(alignment: .leading) {
+-            Capsule().fill(StudioTheme.action).frame(width: 3, height: 22)
++            Rectangle().fill(accent).frame(width: 3, height: 22)
+                 .opacity(selected ? 1 : 0).allowsHitTesting(false)
+         }
+         .animation(reduceMotion ? nil : StudioTheme.quick, value: selected)
+@@ -282,7 +278,7 @@
+             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+             .accessibilityLabel("录音操作：\(take.songName)").help("录音操作")
+         }.padding(.leading, 8).frame(height: 52)
+-            .background(playing ? accent.opacity(0.10) : .clear, in: RoundedRectangle(cornerRadius: 8))
++            .overlay(alignment:.bottom) { Divider() }
+             .animation(reduceMotion ? nil : StudioTheme.quick, value: playing)
+     }
+ 
+@@ -299,7 +295,7 @@
+     private func emptyList(_ title: String, detail: String) -> some View {
+         VStack(spacing: 7) {
+             Text(title).font(.system(size: 13, weight: .medium))
+-            Text(detail).font(.system(size: 11)).foregroundStyle(.secondary).multilineTextAlignment(.center)
++            if section == .songs && songQuery.isEmpty {Button("导入伴奏…"){model.importAccompaniment()}.disabled(libraryLocked)}
+         }.padding(16)
+     }
+ 
+--- a/Sources/KTVPro/PhotoMouthView.swift
++++ b/Sources/KTVPro/PhotoMouthView.swift
+@@ -360,14 +360,8 @@
+                 )
+                 outerContour.closeSubpath()
+ 
+-                let upperGrad = Gradient(colors: [upperLipTop, upperLipBottom])
+-                let lowerGrad = Gradient(colors: [lowerLipTop, lowerLipBottom])
+-                layer.fill(upperLip, with: .linearGradient(upperGrad,
+-                                                           startPoint: CGPoint(x: 0, y: -ry * 0.28),
+-                                                           endPoint: CGPoint(x: 0, y: ry * 0.10)))
+-                layer.fill(lowerLip, with: .linearGradient(lowerGrad,
+-                                                           startPoint: CGPoint(x: 0, y: ry * 0.05),
+-                                                           endPoint: CGPoint(x: 0, y: ry * 0.38)))
++                layer.fill(upperLip, with: .color(upperLipTop))
++                layer.fill(lowerLip, with: .color(lowerLipTop))
+ 
+                 // Soft cartoon gloss highlight on lower lip.
+                 var gloss = Path()
+@@ -454,10 +448,7 @@
+             )
+             outerLipPath.closeSubpath()
+ 
+-            let lipGrad = Gradient(colors: [upperLipTop, lowerLipTop, lowerLipBottom])
+-            layer.fill(outerLipPath, with: .linearGradient(lipGrad,
+-                                                           startPoint: CGPoint(x: 0, y: outerTopY),
+-                                                           endPoint: CGPoint(x: 0, y: outerBottomY)))
++            layer.fill(outerLipPath, with: .color(lowerLipTop))
+ 
+             // Soft cartoon shine along the lower lip cushion.
+             let glossY = bottomY + lowerLipThick * 0.44
+@@ -595,7 +586,6 @@
+                         RoundedRectangle(cornerRadius: radius, style: .continuous)
+                             .strokeBorder(Color.white.opacity(mini ? 0.18 : 0.14), lineWidth: 1)
+                     }
+-                    .shadow(color: .black.opacity(0.45), radius: mini ? 8 : 18, x: 0, y: mini ? 4 : 8)
+                     .position(x: frameRect.midX, y: frameRect.midY)
+                     .overlay {
+                         if !mini {
+@@ -612,7 +602,7 @@
+                         .font(.system(size: 10, weight: .medium))
+                         .foregroundStyle(.secondary)
+                         .padding(.horizontal, 10).padding(.vertical, 4)
+-                        .background(.ultraThinMaterial.opacity(0.45), in: Capsule())
++                        .background(StudioTheme.canvas, in: Capsule())
+                         .overlay { Capsule().strokeBorder(StudioTheme.separator) }
+                         .padding(.bottom, 2)
+                         .allowsHitTesting(false)
+@@ -1016,7 +1006,6 @@
+                             .fill(StudioTheme.accent)
+                             .frame(width: 18, height: 18)
+                             .overlay { Circle().strokeBorder(.white, lineWidth: 2) }
+-                            .shadow(color: .black.opacity(0.5), radius: 3, x: 0, y: 1)
+                             .position(pos)
+                             .gesture(
+                                 DragGesture(coordinateSpace: .named("photoCropCanvas"))
+@@ -1275,6 +1264,5 @@
+             .frame(width: 24, height: 24)
+             .background(fill, in: Circle())
+             .overlay { Circle().strokeBorder(.white.opacity(0.85), lineWidth: 1.5) }
+-            .shadow(color: .black.opacity(0.45), radius: 4, x: 0, y: 2)
+     }
+ }
+--- a/Sources/KTVPro/SessionModel.swift
++++ b/Sources/KTVPro/SessionModel.swift
+@@ -83,7 +83,7 @@
+     var summary: String {
+         if let issue { return issue }
+         if frames == 0 { return "没有收到音频，请检查输入设备和通道。" }
+-        if level.nearClipping { return "电平接近爆音，请调低声卡增益。" }
++        if level.nearClipping { return "电平接近爆音，请调低麦克风增益。" }
+         if level.peakDB < -48 { return "输入很弱，请检查麦克风和增益。" }
+         return String(format: "收到声音，峰值 %.1f dBFS。", level.peakDB)
+     }
+--- a/Sources/KTVPro/StageVisuals.swift
++++ b/Sources/KTVPro/StageVisuals.swift
+@@ -57,246 +57,13 @@
+     }
+ }
+ 
+-/// Audio-reactive atmospheric stage backdrop + perimeter vocal sweet-spot / clip halo.
+ struct StageAmbientBackdrop: View {
+     @ObservedObject var model: SessionModel
+-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+     let showsVideo: Bool
+     let focusStage: Bool
+-    @State private var visual = StageVisualState()
+-
+-    private var shouldAnimate: Bool {
+-        !reduceMotion && (model.isPlaying || model.isRecording || model.microphoneEnabled || model.isTestingMic)
+-    }
+-
+-    var body: some View {
+-        TimelineView(.animation(minimumInterval: nil, paused: !shouldAnimate)) { timeline in
+-            Canvas(opaque: false, colorMode: .linear, rendersAsynchronously: false) { context, size in
+-                let now = timeline.date.timeIntervalSinceReferenceDate
+-                let metrics = visual.step(at: now, bridge: model.audio.bridge,
+-                                          micEnabled: model.microphoneEnabled,
+-                                          isPlaying: model.isPlaying,
+-                                          isRecording: model.isRecording,
+-                                          reverb: model.reverb)
+-                if showsVideo {
+-                    drawVideoAmbient(in: &context, size: size, metrics: metrics)
+-                } else {
+-                    drawStageAmbient(in: &context, size: size, metrics: metrics)
+-                }
+-                drawVocalPerimeterHalo(in: &context, size: size, metrics: metrics)
+-            }
+-        }
+-        .allowsHitTesting(false)
+-        .accessibilityHidden(true)
+-    }
+-
+-    private func drawStageAmbient(in context: inout GraphicsContext, size: CGSize, metrics: StageAudioMetrics) {
+-        let rect = CGRect(origin: .zero, size: size)
+-        context.fill(Path(rect), with: .color(StudioTheme.canvas))
+-
+-        let t = reduceMotion ? 0.0 : visual.phase
+-        let energy = visual.smoothedEnergy
+-        let bright = visual.smoothedBrightness
+-        let active = visual.smoothedActive
+-        let recording = model.isRecording ? 1.0 : 0.0
+-        let scaleBoost = focusStage ? 1.15 : 1.0
+-        let minDim = min(size.width, size.height)
+-
+-        // Blend layer for luminous studio light orbs.
+-        context.drawLayer { layer in
+-            layer.blendMode = .plusLighter
+-
+-            // Orb 1: Deep studio violet anchor drifting gently across upper stage.
+-            let orb1Center = CGPoint(
+-                x: size.width * (0.48 + 0.14 * sin(t * 0.55)),
+-                y: size.height * (0.14 + 0.08 * cos(t * 0.41))
+-            )
+-            let orb1Radius = max(size.width, size.height) * (0.58 + energy * 0.14) * scaleBoost
+-            let orb1Alpha = 0.18 + active * 0.08 + energy * 0.16
+-            let orb1Gradient = Gradient(stops: [
+-                .init(color: StudioTheme.violet.opacity(orb1Alpha), location: 0),
+-                .init(color: StudioTheme.violet.opacity(orb1Alpha * 0.34), location: 0.48),
+-                .init(color: .clear, location: 1)
+-            ])
+-            layer.fill(
+-                Path(ellipseIn: CGRect(x: orb1Center.x - orb1Radius, y: orb1Center.y - orb1Radius,
+-                                       width: orb1Radius * 2, height: orb1Radius * 2)),
+-                with: .radialGradient(orb1Gradient, center: orb1Center, startRadius: 0, endRadius: orb1Radius)
+-            )
+-
+-            // Orb 2: Warm vocal bloom (shifts from sakura rose toward golden amber as voice brightens).
+-            let orb2Center = CGPoint(
+-                x: size.width * (0.52 + 0.18 * cos(t * 0.68 + 0.9)),
+-                y: size.height * (0.50 + 0.11 * sin(t * 0.53))
+-            )
+-            let orb2Radius = minDim * (0.44 + energy * 0.34) * scaleBoost
+-            let orb2Alpha = 0.045 + active * 0.045 + energy * 0.24
+-            let warmCore = Color(
+-                red: 1.0,
+-                green: 0.48 + bright * 0.30,
+-                blue: 0.68 - bright * 0.22
+-            )
+-            let orb2Gradient = Gradient(stops: [
+-                .init(color: warmCore.opacity(orb2Alpha), location: 0),
+-                .init(color: StudioTheme.rose.opacity(orb2Alpha * 0.38), location: 0.5),
+-                .init(color: .clear, location: 1)
+-            ])
+-            layer.fill(
+-                Path(ellipseIn: CGRect(x: orb2Center.x - orb2Radius, y: orb2Center.y - orb2Radius,
+-                                       width: orb2Radius * 2, height: orb2Radius * 2)),
+-                with: .radialGradient(orb2Gradient, center: orb2Center, startRadius: 0, endRadius: orb2Radius)
+-            )
+-
+-            // Orb 3: Soft lavender / amber counter-glow on lower-left horizon.
+-            let orb3Center = CGPoint(
+-                x: size.width * (0.26 + 0.14 * sin(t * 0.47 + 2.3)),
+-                y: size.height * (0.78 + 0.07 * cos(t * 0.62))
+-            )
+-            let orb3Radius = minDim * (0.46 + energy * 0.22) * scaleBoost
+-            let orb3Alpha = 0.055 + active * 0.04 + energy * 0.14
+-            let orb3Color = recording > 0.5 ? StudioTheme.live : StudioTheme.lavender
+-            let orb3Gradient = Gradient(stops: [
+-                .init(color: orb3Color.opacity(orb3Alpha), location: 0),
+-                .init(color: StudioTheme.amber.opacity(orb3Alpha * 0.35), location: 0.55),
+-                .init(color: .clear, location: 1)
+-            ])
+-            layer.fill(
+-                Path(ellipseIn: CGRect(x: orb3Center.x - orb3Radius, y: orb3Center.y - orb3Radius,
+-                                       width: orb3Radius * 2, height: orb3Radius * 2)),
+-                with: .radialGradient(orb3Gradient, center: orb3Center, startRadius: 0, endRadius: orb3Radius)
+-            )
+-
+-            // Recording "ON AIR" upper studio rim wash.
+-            if recording > 0.01 {
+-                let pulse = reduceMotion ? 0.5 : (0.5 + 0.5 * sin(t * 2.2))
+-                let recCenter = CGPoint(x: size.width * 0.5, y: -size.height * 0.08)
+-                let recRadius = max(size.width * 0.62, size.height * 0.42)
+-                let recAlpha = (0.11 + pulse * 0.05 + energy * 0.08) * recording
+-                let recGrad = Gradient(stops: [
+-                    .init(color: StudioTheme.live.opacity(recAlpha), location: 0),
+-                    .init(color: StudioTheme.rose.opacity(recAlpha * 0.25), location: 0.55),
+-                    .init(color: .clear, location: 1)
+-                ])
+-                layer.fill(
+-                    Path(ellipseIn: CGRect(x: recCenter.x - recRadius, y: recCenter.y - recRadius,
+-                                           width: recRadius * 2, height: recRadius * 2)),
+-                    with: .radialGradient(recGrad, center: recCenter, startRadius: 0, endRadius: recRadius)
+-                )
+-            }
+-
+-            // Delicate harmonic light ribbons sweeping behind lyrics when active.
+-            if !reduceMotion && (active > 0.02 || energy > 0.02) {
+-                drawHarmonicWaves(in: &layer, size: size, t: t, energy: energy, active: active, bright: bright)
+-            }
+-        }
+-    }
+-
+-    private func drawHarmonicWaves(in layer: inout GraphicsContext, size: CGSize, t: Double,
+-                                   energy: Double, active: Double, bright: Double) {
+-        let baseY = size.height * 0.54
+-        let steps = 48
+-        for index in 0..<2 {
+-            let offset = Double(index) * 1.65
+-            let amplitude = (6.0 + active * 7.0 + energy * (index == 0 ? 34.0 : 22.0))
+-            let freq = index == 0 ? 2.1 : 3.2
+-            var path = Path()
+-            for step in 0...steps {
+-                let u = Double(step) / Double(steps)
+-                let envelope = sin(u * .pi)
+-                let x = u * size.width
+-                let y = baseY + (index == 0 ? -18 : 22)
+-                    + sin(u * .pi * freq + t * (1.35 + Double(index) * 0.45) + offset) * amplitude * envelope
+-                    + cos(u * .pi * (freq * 1.7) - t * 0.9) * (amplitude * 0.28) * envelope
+-                if step == 0 { path.move(to: CGPoint(x: x, y: y)) }
+-                else { path.addLine(to: CGPoint(x: x, y: y)) }
+-            }
+-            let alpha = (index == 0 ? 0.08 : 0.055) * active + energy * (index == 0 ? 0.16 : 0.11)
+-            let waveGradient = Gradient(stops: [
+-                .init(color: .clear, location: 0),
+-                .init(color: (index == 0 ? StudioTheme.accent : StudioTheme.lavender).opacity(alpha), location: 0.28),
+-                .init(color: (bright > 0.55 ? StudioTheme.amber : StudioTheme.lyric).opacity(alpha * 1.15), location: 0.55),
+-                .init(color: StudioTheme.violet.opacity(alpha * 0.8), location: 0.82),
+-                .init(color: .clear, location: 1)
+-            ])
+-            layer.stroke(
+-                path,
+-                with: .linearGradient(waveGradient, startPoint: CGPoint(x: 0, y: baseY), endPoint: CGPoint(x: size.width, y: baseY)),
+-                style: StrokeStyle(lineWidth: index == 0 ? 1.6 : 1.1, lineCap: .round)
+-            )
+-        }
+-    }
+-
+-    private func drawVideoAmbient(in context: inout GraphicsContext, size: CGSize, metrics: StageAudioMetrics) {
+-        let rect = CGRect(origin: .zero, size: size)
+-        context.fill(Path(rect), with: .color(.black))
+-
+-        let energy = visual.smoothedEnergy
+-        let active = visual.smoothedActive
+-        let bottomCenter = CGPoint(x: size.width * 0.5, y: size.height * 0.92)
+-        let radius = max(size.width * 0.65, size.height * 0.48)
+-        let alpha = 0.12 + active * 0.05 + energy * 0.16
+-        let grad = Gradient(stops: [
+-            .init(color: StudioTheme.violet.opacity(alpha), location: 0),
+-            .init(color: StudioTheme.rose.opacity(alpha * 0.42), location: 0.45),
+-            .init(color: .clear, location: 1)
+-        ])
+-        context.fill(
+-            Path(ellipseIn: CGRect(x: bottomCenter.x - radius, y: bottomCenter.y - radius,
+-                                   width: radius * 2, height: radius * 2)),
+-            with: .radialGradient(grad, center: bottomCenter, startRadius: 0, endRadius: radius)
+-        )
+-    }
+-
+-    /// Subtle peripheral vocal sweet-spot & clip halo along the stage border.
+-    private func drawVocalPerimeterHalo(in context: inout GraphicsContext, size: CGSize, metrics: StageAudioMetrics) {
+-        guard model.microphoneEnabled else { return }
+-        let energy = visual.smoothedEnergy
+-        let clip = visual.smoothedClip
+-        let hot = metrics.peakDB > -4.0
+-
+-        // Sweet-spot luminous floor glow proportional to singing energy.
+-        if energy > 0.04 {
+-            let glowHeight = min(size.height * 0.22, 110)
+-            let baseColor: Color = clip > 0.15 ? StudioTheme.live : (hot ? StudioTheme.amber : StudioTheme.accent)
+-            let alpha = min(0.28, energy * 0.24 + clip * 0.12)
+-            let floorGrad = Gradient(stops: [
+-                .init(color: baseColor.opacity(alpha), location: 0),
+-                .init(color: baseColor.opacity(alpha * 0.25), location: 0.45),
+-                .init(color: .clear, location: 1)
+-            ])
+-            let floorRect = CGRect(x: 0, y: size.height - glowHeight, width: size.width, height: glowHeight)
+-            context.fill(
+-                Path(floorRect),
+-                with: .linearGradient(floorGrad,
+-                                      startPoint: CGPoint(x: size.width * 0.5, y: size.height),
+-                                      endPoint: CGPoint(x: size.width * 0.5, y: size.height - glowHeight))
+-            )
+-        }
+-
+-        // Crisp coral-red perimeter alert pulse on clipping.
+-        if clip > 0.02 {
+-            let strokeRect = CGRect(origin: .zero, size: size).insetBy(dx: 1.5, dy: 1.5)
+-            context.stroke(
+-                Path(roundedRect: strokeRect, cornerRadius: 4),
+-                with: .color(StudioTheme.live.opacity(0.68 * clip)),
+-                lineWidth: 2.5
+-            )
+-            let topGlowHeight = min(size.height * 0.16, 72)
+-            let topGrad = Gradient(stops: [
+-                .init(color: StudioTheme.live.opacity(0.26 * clip), location: 0),
+-                .init(color: .clear, location: 1)
+-            ])
+-            context.fill(
+-                Path(CGRect(x: 0, y: 0, width: size.width, height: topGlowHeight)),
+-                with: .linearGradient(topGrad,
+-                                      startPoint: CGPoint(x: size.width * 0.5, y: 0),
+-                                      endPoint: CGPoint(x: size.width * 0.5, y: topGlowHeight))
+-            )
+-        }
+-    }
+-}
+-
+-/// Sleek real-time mirrored vocal energy ribbon docked along the bottom edge of the stage.
++    var body: some View { StudioTheme.canvas.accessibilityHidden(true) }
++}
++
+ struct VocalEnergyRibbon: View {
+     @ObservedObject var model: SessionModel
+     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+@@ -331,7 +98,7 @@
+                     path.move(to: CGPoint(x: startX, y: midY))
+                     path.addLine(to: CGPoint(x: startX + totalWidth, y: midY))
+                 }
+-                context.stroke(baseline, with: .color(.white.opacity(0.08)), lineWidth: 1)
++                context.stroke(baseline, with: .color(StudioTheme.ink.opacity(0.08)), lineWidth: 1)
+ 
+                 for i in 0..<count {
+                     let u = Double(i) / Double(max(1, count - 1))
+@@ -404,7 +171,7 @@
+         case .clip: StudioTheme.live
+         case .hot: StudioTheme.amber
+         case .sweet: isRecording ? StudioTheme.live : StudioTheme.accent
+-        case .idle: Color.white.opacity(0.35)
++        case .idle: StudioTheme.ink.opacity(0.35)
+         }
+     }
+ 
+@@ -413,7 +180,7 @@
+         case .clip: StudioTheme.live.opacity(0.22)
+         case .hot: StudioTheme.amber.opacity(0.15)
+         case .sweet: StudioTheme.accent.opacity(0.12)
+-        case .idle: Color.white.opacity(0.06)
++        case .idle: StudioTheme.ink.opacity(0.06)
+         }
+     }
+ 
+@@ -422,7 +189,7 @@
+             Circle()
+                 .fill(dotColor)
+                 .frame(width: 6, height: 6)
+-                .shadow(color: zone == .idle ? .clear : dotColor.opacity(0.7), radius: 4)
++
+             Text(label)
+                 .font(.system(size: 10, weight: zone == .clip ? .semibold : .medium))
+                 .foregroundStyle(zone == .clip ? StudioTheme.live : zone == .hot ? StudioTheme.amber : .primary.opacity(zone == .idle ? 0.65 : 0.92))
+@@ -455,7 +222,7 @@
+                         .fill(StudioTheme.lyric.opacity(0.20 + fill * 0.80))
+                         .frame(width: compact ? 6 : 8, height: compact ? 6 : 8)
+                         .scaleEffect(!reduceMotion && activeDot ? 1.24 : (fill >= 0.99 ? 1.08 : 0.88))
+-                        .shadow(color: StudioTheme.accent.opacity(fill * 0.7), radius: fill * 7)
++
+                 }
+                 Text(String(format: "%.0fs", max(1, ceil(cue.remaining))))
+                     .font(.system(size: compact ? 10 : 11, weight: .medium, design: .monospaced))
+@@ -474,7 +241,7 @@
+         }
+         .padding(.horizontal, 14)
+         .padding(.vertical, compact ? 5 : 7)
+-        .background(.ultraThinMaterial.opacity(0.45), in: Capsule())
++        .background(StudioTheme.canvas, in: Capsule())
+         .overlay { Capsule().strokeBorder(StudioTheme.separator.opacity(0.9)) }
+         .accessibilityLabel("间奏，约 \(Int(ceil(cue.remaining))) 秒后进入下一句")
+     }
+@@ -568,8 +335,6 @@
+                     Text(song.artist).font(.system(size: 14)).foregroundStyle(.secondary)
+                 }
+             }
+-            Text(model.librarySong?.lyricStatus ?? "支持带时间戳的 LRC 与逐字增强 LRC 歌词")
+-                .font(.system(size: 12)).foregroundStyle(.secondary)
+             HStack(spacing: 10) {
+                 Button("导入 LRC 歌词") { model.importLyrics() }.disabled(model.busy)
+                 Button("从 LRCLIB 搜索", action: searchLyrics).disabled(!model.canSearchLyrics)
+@@ -581,7 +346,7 @@
+ 
+     private func lyricStatusStrip(using proxy: ScrollViewProxy) -> some View {
+         HStack {
+-            Text(model.isRecording ? "录制中 · 自动居中跟随" : model.mediaReady ? "滚动查看 · 点击任意句跳转" : "导入伴奏后开始同步歌词")
++            Text(model.isRecording ? "录制中" : "歌词")
+                 .foregroundStyle(.secondary.opacity(0.85))
+             Spacer()
+             if model.isRecording || followsPlayback {
+@@ -661,18 +426,6 @@
+                 .padding(.bottom, bottomInset)
+             }
+             .scrollDisabled(recording)
+-            .mask {
+-                LinearGradient(
+-                    stops: [
+-                        .init(color: .clear, location: 0),
+-                        .init(color: .black, location: upperFocus ? 0.08 : (compact ? 0.14 : 0.18)),
+-                        .init(color: .black, location: upperFocus ? 0.78 : (compact ? 0.84 : 0.82)),
+-                        .init(color: .clear, location: 1)
+-                    ],
+-                    startPoint: .top,
+-                    endPoint: .bottom
+-                )
+-            }
+             .background {
+                 StageLyricScrollInput { if !model.isRecording { followsPlayback = false } }
+                     .allowsHitTesting(false).accessibilityHidden(true)
+@@ -794,7 +547,7 @@
+         .background {
+             if hovered && !model.isRecording {
+                 RoundedRectangle(cornerRadius: 10, style: .continuous)
+-                    .fill(.white.opacity(0.055))
++                    .fill(StudioTheme.ink.opacity(0.055))
+             }
+         }
+         .opacity(rowOpacity)
+@@ -820,27 +573,12 @@
+                     .font(.system(size: fontSize, weight: .semibold, design: .rounded))
+                     .multilineTextAlignment(.center)
+                     .fixedSize(horizontal: false, vertical: true)
+-                    .foregroundStyle(
+-                        reduceMotion
+-                        ? AnyShapeStyle(StudioTheme.lyricGlow)
+-                        : AnyShapeStyle(LinearGradient(
+-                            stops: [
+-                                .init(color: StudioTheme.lyricGlow, location: 0),
+-                                .init(color: StudioTheme.lyric, location: stopA),
+-                                .init(color: Color.white.opacity(0.46), location: stopB),
+-                                .init(color: Color.white.opacity(0.42), location: 1)
+-                            ],
+-                            startPoint: .leading,
+-                            endPoint: .trailing
+-                        ))
+-                    )
+-                    .shadow(color: (recording ? StudioTheme.rose : StudioTheme.accent).opacity(0.32 + lead * 0.18),
+-                            radius: focusStage ? 18 : 13, x: 0, y: 0)
++                    .foregroundStyle(StudioTheme.ink)
+ 
+                 // Subtle phrase sweep rail beneath the active lyric.
+                 if !reduceMotion {
+                     Capsule()
+-                        .fill(.white.opacity(0.10))
++                        .fill(StudioTheme.ink.opacity(0.10))
+                         .frame(width: focusStage ? 120 : (compact ? 72 : 96), height: 2.2)
+                         .overlay(alignment: .leading) {
+                             Capsule()
+--- a/Sources/KTVPro/StudioTheme.swift
++++ b/Sources/KTVPro/StudioTheme.swift
+@@ -2,32 +2,18 @@
+ import SwiftUI
+ 
+ enum StudioTheme {
+-    static let canvas = Color(red: 0.065, green: 0.043, blue: 0.088)
+-    static let chrome = Color(red: 0.107, green: 0.073, blue: 0.132)
+-    static let library = Color(red: 0.088, green: 0.059, blue: 0.111)
+-    static let inspector = Color(red: 0.119, green: 0.085, blue: 0.147)
+-    static let inset = Color.white.opacity(0.055)
+-    static let separator = Color(red: 0.86, green: 0.72, blue: 0.92).opacity(0.14)
+-
+-    static let accent = Color(red: 1, green: 0.65, blue: 0.76)
+-    static let lyric = Color(red: 1, green: 0.83, blue: 0.72)
+-    static let lyricGlow = Color(red: 1, green: 0.94, blue: 0.88)
+-    static let amber = Color(red: 1, green: 0.77, blue: 0.42)
+-    static let live = Color(red: 1, green: 0.43, blue: 0.51)
+-    static let lavender = Color(red: 0.74, green: 0.58, blue: 1)
+-    static let violet = Color(red: 0.48, green: 0.27, blue: 0.79)
+-    static let rose = Color(red: 1, green: 0.48, blue: 0.67)
+-    static let quick = Animation.easeOut(duration: 0.17)
+-    static let stageSpring = Animation.spring(duration: 0.34, bounce: 0.08)
+-
+-    static let action = LinearGradient(
+-        colors: [amber, Color(red: 1, green: 0.57, blue: 0.64), Color(red: 0.77, green: 0.64, blue: 1)],
+-        startPoint: .topLeading, endPoint: .bottomTrailing
+-    )
+-    static let stageLight = RadialGradient(
+-        colors: [violet.opacity(0.18), violet.opacity(0.05), .clear],
+-        center: .top, startRadius: 0, endRadius: 570
+-    )
++    static let canvas = Color(red: 0.975, green: 0.968, blue: 0.947)
++    static let ink = Color(red: 0.10, green: 0.10, blue: 0.095)
++    static let accent = Color(red: 0.08, green: 0.38, blue: 0.31)
++    static let separator = Color(red: 0.81, green: 0.80, blue: 0.77)
++    static let inset = Color(red: 0.93, green: 0.92, blue: 0.90)
++    static let chrome = canvas, library = canvas, inspector = canvas
++    static let action = ink, stageLight = canvas, lyric = ink, lyricGlow = ink
++    static let amber = ink, live = accent, lavender = ink, violet = ink, rose = ink
++    static let quick = Animation.easeOut(duration: 0.15)
++    static let stageSpring = Animation.easeOut(duration: 0.20)
++    static func title(_ size:CGFloat) -> Font { .custom("Songti SC", size:size, relativeTo:.title2) }
++    static func digits(_ size:CGFloat) -> Font { .custom("Georgia", size:size, relativeTo:.body) }
+     static let appIcon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns")
+         .flatMap { NSImage(contentsOf: $0) }
+ }
+@@ -35,7 +21,7 @@
+ struct StudioActionStyle: ButtonStyle {
+     enum Emphasis { case primary, quiet, recording }
+     var emphasis: Emphasis = .quiet
+-    var cornerRadius: CGFloat = 9
++    var cornerRadius: CGFloat = 4
+ 
+     func makeBody(configuration: Configuration) -> some View {
+         Surface(label: configuration.label, pressed: configuration.isPressed,
+@@ -73,7 +59,7 @@
+         private var ink: Color {
+             switch emphasis {
+             case .primary: StudioTheme.canvas
+-            case .quiet: .white
++            case .quiet: StudioTheme.ink
+             case .recording: StudioTheme.live
+             }
+         }
+@@ -82,7 +68,7 @@
+             switch emphasis {
+             case .primary: AnyShapeStyle(StudioTheme.action)
+             case .quiet: AnyShapeStyle(StudioTheme.inset)
+-            case .recording: AnyShapeStyle(StudioTheme.live.opacity(0.12))
++            case .recording: AnyShapeStyle(StudioTheme.inset)
+             }
+         }
+     }
+@@ -91,6 +77,6 @@
+ extension View {
+     func studioSheet() -> some View {
+         presentationBackground(StudioTheme.chrome)
+-            .tint(StudioTheme.accent)
++            .preferredColorScheme(.light).tint(StudioTheme.accent)
+     }
+ }

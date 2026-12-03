@@ -7,7 +7,7 @@ struct StudioFile { let movie: URL; let videoDuration: Double; let offset: Doubl
 enum StudioMedia {
     static func resource(_ name: String) throws -> URL {
         guard let url = Bundle.main.url(forResource: name, withExtension: nil), FileManager.default.isExecutableFile(atPath: url.path) else {
-            throw AppFailure(message: "缺少 \(name)。请重新运行声笺安装器。")
+            throw AppFailure(message: "缺少 \(name)。请重新运行录唱 · 阿乡版安装器。")
         }
         return url
     }

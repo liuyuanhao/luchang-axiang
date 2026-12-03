@@ -3,10 +3,10 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 OUT="$(mktemp -d "$ROOT/build-XXXXXXXX")"
-APP="$OUT/声笺安装器.app"
+APP="$OUT/录唱 · 阿乡版安装器.app"
 RES="$APP/Contents/Resources"
 mkdir -p "$RES" "$APP/Contents/MacOS"
-cp "$ROOT"/Studio*.swift "$ROOT/install.sh" "$ROOT/KTake.patch" "$RES/"
+cp "$ROOT"/Studio*.swift "$ROOT/install.sh" "$ROOT/KTake.patch" "$ROOT/Interface.patch" "$ROOT/AppIcon.icns" "$RES/"
 ditto "$ROOT/Voice" "$RES/Voice"
 cp "$ROOT/Airwindows/Airwindows-LICENSE.txt" "$RES/Voice/"
 cp "$ROOT/Airwindows/LICENSE.md" "$RES/Voice/Consolidated-LICENSE.txt"
@@ -16,7 +16,7 @@ curl -fLsS --retry 3 "https://codeload.github.com/rifflelin/ktake/zip/$sha" -o "
 test "$(shasum -a 256 "$OUT/upstream.zip" | awk '{print $1}')" = a0fba3d4565c6b0bad943c52c58f5b603ebcce68413589f56e88310c75b343cf
 ditto -x -k "$OUT/upstream.zip" "$OUT/source"
 SRC="$OUT/source/ktake-$sha"
-(cd "$SRC" && /usr/bin/patch -f -p1 < "$ROOT/KTake.patch")
+(cd "$SRC" && /usr/bin/patch -f -p1 < "$ROOT/KTake.patch" && /usr/bin/patch -f -p1 < "$ROOT/Interface.patch")
 cp "$ROOT"/Studio*.swift "$SRC/Sources/KTVPro/"
 for arch in arm64 x86_64; do
     mkdir -p "$RES/compiled/$arch"
@@ -29,6 +29,6 @@ xcrun clang++ "${args[@]}" -std=c++17 "$ROOT"/Airwindows/*.cpp -o "$RES/studio-c
 for binary in "$RES"/compiled/*/KTake "$RES"/studio-{align,color}; do codesign --force -s - "$binary"; done
 codesign --force -s - "$APP"
 codesign --verify --strict "$APP"
-ditto -c -k --keepParent "$APP" "$OUT/声笺安装器.zip"
-printf '%s\n' "$OUT/声笺安装器.zip"
+ditto -c -k --keepParent "$APP" "$OUT/录唱 · 阿乡版安装器.zip"
+printf '%s\n' "$OUT/录唱 · 阿乡版安装器.zip"
 

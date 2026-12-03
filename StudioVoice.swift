@@ -15,15 +15,15 @@ enum StudioVoice {
         return (try? JSONDecoder().decode([StudioVoiceSpec].self, from: data)) ?? []
     }()
     static let factory: [StudioPreset] = {
-        let recipes = [("Anna · 贴耳主歌","Anna · 丝绒磁带",0.0,0.10,0.50),
-                       ("Anna · 抒情副歌","Anna · 厚实副歌",0.12,0.55,0.18),
-                       ("Anna · 手机清晰","Anna · 柔齿近唱",0.60,0.10,0.0)]
+        let recipes = [("阿乡 · 贴耳主歌","阿乡 · 丝绒磁带",0.0,0.10,0.50),
+                       ("阿乡 · 抒情副歌","阿乡 · 厚实副歌",0.12,0.55,0.18),
+                       ("阿乡 · 手机清晰","阿乡 · 柔齿近唱",0.60,0.10,0.0)]
         let colors: [StudioPreset] = recipes.compactMap { r in
             guard var p=specs.first(where: { $0.name == r.0 })?.preset else { return nil }
             p.name=r.1; p.awEss=r.2; p.awComp=r.3; p.awTape=r.4
             return p
         }
-        let tunings: [StudioPreset] = [("Anna · 贴耳主歌","Anna · 轻修慢歌",0.48),("Anna · 抒情副歌","Anna · 稳音副歌",0.80)].compactMap { r in
+        let tunings: [StudioPreset] = [("阿乡 · 贴耳主歌","阿乡 · 轻修慢歌",0.48),("阿乡 · 抒情副歌","阿乡 · 稳音副歌",0.80)].compactMap { r in
             guard var p=specs.first(where: { $0.name == r.0 })?.preset else { return nil }
             p.name=r.1; p.tune=true; p.pitchMode = .chromatic; p.pitchAmount=r.2
             return p

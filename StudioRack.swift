@@ -73,8 +73,16 @@ struct StudioPreset: Codable, Equatable, Identifiable {
         get { switch bus { case .pre: return pre; case .vocal: return vocal; case .music: return music; case .master: return master } }
         set { switch bus { case .pre: pre = newValue; case .vocal: vocal = newValue; case .music: music = newValue; case .master: master = newValue } }
     }
-    static var saved: [Self] { (try? JSONDecoder().decode([Self].self, from: UserDefaults.standard.data(forKey: "studio.presets") ?? Data())) ?? [] }
-    static var current: Self { (try? JSONDecoder().decode(Self.self, from: UserDefaults.standard.data(forKey: "studio.current") ?? Data())) ?? StudioVoice.factory.first ?? .natural }
+    private var updatedName: Self {
+        var updated=self
+        if let key=personal, key.hasPrefix("Anna · ") {
+            updated.personal="阿乡 · " + String(key.dropFirst(7))
+            if name.hasPrefix("Anna · ") { updated.name="阿乡 · " + String(name.dropFirst(7)) }
+        }
+        return updated
+    }
+    static var saved: [Self] { (try? JSONDecoder().decode([Self].self, from: UserDefaults.standard.data(forKey: "studio.presets") ?? Data()))?.map(\.updatedName) ?? [] }
+    static var current: Self { (try? JSONDecoder().decode(Self.self, from: UserDefaults.standard.data(forKey: "studio.current") ?? Data()))?.updatedName ?? StudioVoice.factory.first ?? .natural }
     func remember() throws { UserDefaults.standard.set(try JSONEncoder().encode(self), forKey: "studio.current") }
     func save() throws {
         var all = Self.saved.filter { $0.name != name }; all.append(self)

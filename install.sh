@@ -2,8 +2,8 @@
 set -euo pipefail
 R="$(cd "$(dirname "$0")" && pwd)"
 APPS="$HOME/Applications"
-DEST="$APPS/声笺录唱.app"
-BUILD="1.0.0"
+DEST="$APPS/录唱 · 阿乡版.app"
+BUILD="1.1.0"
 LOG="$HOME/Library/Logs/ShengJian-install.log"
 CACHE="$HOME/Library/Caches/studio.shengjian.setup"
 mkdir -p "$APPS" "$CACHE" "$(dirname "$LOG")"
@@ -38,7 +38,7 @@ fetch(){
 say "正在准备 KTake 录唱资源…"
 fetch "https://github.com/rifflelin/ktake/releases/download/v0.10.18/KTake-0.10.18-macOS-universal.dmg" ktake-0.10.18.dmg 4e22b1aaa82594048d6bd286bafd105af1255bd4369f8fa84e73982911de9b0a
 mkdir "$MOUNT1";/usr/bin/hdiutil attach "$CACHE/ktake-0.10.18.dmg" -readonly -nobrowse -mountpoint "$MOUNT1"
-APP="$STAGE/声笺录唱.app"; /usr/bin/ditto "$MOUNT1/KTake.app" "$APP"
+APP="$STAGE/录唱 · 阿乡版.app"; /usr/bin/ditto "$MOUNT1/KTake.app" "$APP"
 OUT="$APP/Contents/MacOS/KTake"; RES="$APP/Contents/Resources"
 if [ -f "$PREBUILT" ];then /bin/cp "$PREBUILT" "$OUT";/bin/chmod 755 "$OUT"
 else
@@ -47,7 +47,7 @@ else
  fetch "https://codeload.github.com/rifflelin/ktake/zip/$SHA" ktake-src.zip a0fba3d4565c6b0bad943c52c58f5b603ebcce68413589f56e88310c75b343cf
  /usr/bin/ditto -x -k "$CACHE/ktake-src.zip" "$STAGE/src"
  SRC="$STAGE/src/ktake-$SHA"
- (cd "$SRC"; /usr/bin/patch -f -p1 < "$R/KTake.patch"; /bin/cp "$R"/Studio*.swift Sources/KTVPro/; MACOSX_DEPLOYMENT_TARGET=14.0 /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library -target "$ARCH-apple-macosx14.0" -O -whole-module-optimization -module-name KTake Sources/KTVPro/*.swift -o "$STAGE/main")
+ (cd "$SRC"; /usr/bin/patch -f -p1 < "$R/KTake.patch"; /usr/bin/patch -f -p1 < "$R/Interface.patch"; /bin/cp "$R"/Studio*.swift Sources/KTVPro/; MACOSX_DEPLOYMENT_TARGET=14.0 /usr/bin/xcrun swiftc -swift-version 5 -parse-as-library -target "$ARCH-apple-macosx14.0" -O -whole-module-optimization -module-name KTake Sources/KTVPro/*.swift -o "$STAGE/main")
  /bin/cp "$STAGE/main" "$OUT"
 fi
 say "正在准备竖屏视频编码器…"
@@ -64,11 +64,12 @@ file=$(/usr/bin/unzip -Z1 "$CACHE/$W" | awk '/^imageio_ffmpeg\/binaries\/ffmpeg-
 cp "$R/studio-align" "$RES/studio-align";chmod +x "$RES/ffmpeg" "$RES/studio-align"
 /bin/cp "$R/studio-color" "$RES/studio-color"; /bin/chmod 755 "$RES/studio-color"
 /usr/bin/codesign --force -s - "$RES/studio-color"
+/bin/cp "$R/AppIcon.icns" "$RES/AppIcon.icns"
 /usr/bin/ditto "$R/Voice" "$RES/Voice"
 if [ -d "$R/Extras" ]; then /usr/bin/ditto "$R/Extras" "$RES/Extras"; fi
 printf '%s\n' "$BUILD" > "$RES/StudioBuild"
 P="$APP/Contents/Info.plist"
-for pair in "CFBundleIdentifier studio.shengjian.singer" "CFBundleName 声笺录唱" "CFBundleDisplayName 声笺录唱" "CFBundleShortVersionString $BUILD"; do
+for pair in "CFBundleIdentifier studio.shengjian.singer" "CFBundleName 录唱 · 阿乡版" "CFBundleDisplayName 录唱 · 阿乡版" "CFBundleShortVersionString $BUILD"; do
   key="${pair%% *}"; value="${pair#* }"; /usr/bin/plutil -replace "$key" -string "$value" "$P"
 done
 /usr/bin/codesign --force -s - "$RES/ffmpeg"

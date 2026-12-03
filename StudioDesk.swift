@@ -73,13 +73,13 @@ private final class StudioSession: ObservableObject {
         dirty()
         do {
             try await mix()
-            guard let movie, let plan else { status="混音已准备好。拖入同一遍演唱的 iPhone 视频。"; return }
+            guard let movie, let plan else { status=""; return }
             if video?.movie != movie {
                 status="正在整首录音中寻找对应的画面…"
                 let match=try await StudioMedia.match(movie:movie,request:request,vocalStart:plan.vocalStart,folder:folder)
                 video=match; offset=match.offset; manualOK=false; setRange()
             }
-            guard video?.reliable == true || manualOK else { status="两条录音的匹配不确定。点「试看片段」检查嘴型，可以调整声音位置。"; return }
+            guard video?.reliable == true || manualOK else { status="自动对齐不确定。请试看片段并微调嘴型。"; return }
             try await render()
         } catch { status=error.localizedDescription }
     }
@@ -88,7 +88,7 @@ private final class StudioSession: ObservableObject {
         dirty(); status="正在制作竖屏预览…"
         let url=try await StudioMedia.render(file:video,mix:automatic.url,start:from,end:to,offset:offset,center:center,folder:folder)
         preview=url; player.replaceCurrentItem(with:AVPlayerItem(url:url)); player.play()
-        status="预览已就绪。检查开头和结尾的嘴型后即可发布。"
+        status=""
     }
     func receive(_ url: URL) {
         guard !posting else {return}
@@ -182,15 +182,15 @@ struct StudioDesk: View {
     }
     var body: some View {
         VStack(alignment:.leading,spacing:13) {
-            HStack { VStack(alignment:.leading) { Text(s.request.take.songName).font(.title2.bold()); Text("混音与竖屏作品").foregroundStyle(.secondary) }
+            HStack { Text(s.request.take.songName).font(StudioTheme.title(28)).lineLimit(1).accessibilityAddTraits(.isHeader)
                 Spacer(); Button("发布设置") {settings=true}; Button("完成") {s.player.pause();dismiss()}.disabled(s.busy || s.posting) }
             HStack(alignment:.top,spacing:20) {
                 ZStack {
-                    RoundedRectangle(cornerRadius:12).fill(Color.black.opacity(0.93))
-                    if s.player.currentItem != nil { StudioPlayer(player:s.player).clipShape(RoundedRectangle(cornerRadius:12)) }
+                    Rectangle().fill(s.player.currentItem == nil ? StudioTheme.inset : Color.black)
+                    if s.player.currentItem != nil { StudioPlayer(player:s.player) }
                     else { VStack(spacing:12) { Image(systemName:"iphone").font(.system(size:36)); Text("拖入 iPhone 演唱视频").font(.headline)
-                        Button("选择视频…") {choose()} }.foregroundStyle(.white) }
-                    if targeted { RoundedRectangle(cornerRadius:12).stroke(Color.accentColor,lineWidth:4) }
+                        Button("选择视频…") {choose()} }.foregroundStyle(StudioTheme.ink) }
+                    if targeted { Rectangle().stroke(StudioTheme.accent,lineWidth:2) }
                 }.frame(width:234,height:416)
                 .onDrop(of:[UTType.fileURL.identifier],isTargeted:$targeted) { items in
                     guard let first=items.first else{return false}
@@ -198,15 +198,15 @@ struct StudioDesk: View {
                     return true
                 }
                 VStack(alignment:.leading,spacing:13) {
-                    HStack {Text("混音").font(.headline);Spacer();Button("效果与插件…"){editor=true}}
+                    HStack {Text("人声预设").font(StudioTheme.title(19));Spacer();Button("效果与插件…"){editor=true}}
                     Menu(s.preset.name) { ForEach(StudioVoice.factory) { p in Button(p.name) { s.preset=p; try? p.remember(); Task { await s.process() } } } }
                     Button("试听当前混音") {s.audition()}.disabled(s.busy || s.preview != nil)
                     Divider()
-                    HStack {Text("演唱画面").font(.headline);Spacer();Button("更换视频…"){choose()} }
+                    HStack {Text("画面").font(StudioTheme.title(19));Spacer();Button("更换视频…"){choose()} }
                     if let movie=s.movie {Text(movie.lastPathComponent).font(.caption).lineLimit(1)}
                     if let file=s.video {
                         HStack { Text("画面对齐（秒）");TextField("秒",value:$s.offset,format:.number.precision(.fractionLength(3))).frame(width:85)
-                            Stepper("",value:$s.offset,in:(-max(1,s.request.take.duration))...max(1,file.videoDuration),step:1.0/30).labelsHidden() }
+                            Stepper("",value:$s.offset,in:(-max(1,s.request.take.duration))...max(1,file.videoDuration),step:1.0/30).labelsHidden().accessibilityLabel("逐帧调整画面对齐") }
                         .onChange(of:s.offset){_,_ in s.setRange()}
                         if let range=s.interval {
                             HStack { Text("开始");TextField("秒",value:$s.from,format:.number.precision(.fractionLength(2)))
@@ -214,41 +214,40 @@ struct StudioDesk: View {
                                 .onChange(of:s.from){_,_ in s.dirty()}.onChange(of:s.to){_,_ in s.dirty()}
                             Text(String(format:"可选 %.2f – %.2f 秒",range.lowerBound,range.upperBound)).font(.caption).foregroundStyle(.secondary)
                         }
-                        HStack { Text("左右构图");Slider(value:$s.center,in:0...1).onChange(of:s.center){_,_ in s.dirty()} }
+                        HStack { Text("左右构图");Slider(value:$s.center,in:0...1).accessibilityLabel("左右构图").onChange(of:s.center){_,_ in s.dirty()} }
                         Button(s.preview == nil ? "试看片段" : "重新生成预览") {s.manualOK=true;Task{await s.process()}}
                     }
                     Divider()
-                    TextField("作品标题",text:$s.title)
+                    LabeledContent("作品标题") { TextField("作品标题",text:$s.title).labelsHidden() }
                     if !s.accounts.isEmpty {
                         Picker("发布账号",selection:$s.account){ForEach(s.accounts){Text($0.label).tag($0.id)}}.onChange(of:s.account){_,_ in s.restoreAccount()}
                     }
                     HStack {Button("保存成片"){do {let u=try s.durableCopy();NSWorkspace.shared.activateFileViewerSelecting([u])}catch{s.status=error.localizedDescription}}.disabled(s.preview==nil)
-                        Button("发布到"+s.platformName+"…"){Task{await s.refreshAccounts(); if !s.account.isEmpty && !s.accounts.isEmpty {if s.submitted {s.status="这条录音已向该账号提交过，请先核对发布历史。"} else {publishConfirm=true}} else {settings=true}}}
-                            .buttonStyle(.borderedProminent).disabled(s.preview==nil || s.submitted || s.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty) }
+                        Button {Task{await s.refreshAccounts(); if !s.account.isEmpty && !s.accounts.isEmpty {if s.submitted {s.status="这条录音已向该账号提交过，请先核对发布历史。"} else {publishConfirm=true}} else {settings=true}}} label:{Text("发布到"+s.platformName+"…").padding(.horizontal,12).frame(height:32)}
+                            .buttonStyle(StudioActionStyle(emphasis:.primary)).disabled(s.preview==nil || s.submitted || s.title.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty) }
                     if s.submitted { HStack { Button("查发布结果"){Task{await s.poll()}}.disabled(s.group=="unknown"); Button("核对历史后重新发布…"){resetConfirm=true} } }
                 }.frame(width:340).disabled(s.busy || s.posting)
             }
             HStack { if s.busy || s.posting {ProgressView().controlSize(.small)};Text(s.status).font(.callout).textSelection(.enabled).lineLimit(3) }
-        }.padding(20).frame(width:640).frame(minHeight:520).interactiveDismissDisabled(s.busy || s.posting)
+        }.padding(24).background(StudioTheme.canvas).preferredColorScheme(.light).tint(StudioTheme.accent).frame(width:650).frame(minHeight:520).interactiveDismissDisabled(s.busy || s.posting)
         .task {await s.process()}
         .onDisappear {s.player.pause()}
         .sheet(isPresented:$editor,onDismiss:{Task{await s.process()}}){StudioEffectsView(preset:$s.preset)}
         .sheet(isPresented:$settings){config}
         .confirmationDialog("发布到「\(s.accounts.first(where:{$0.id==s.account})?.label ?? "")」？",isPresented:$publishConfirm){
-            Button("确认发布"){Task{await s.send()}};Button("取消",role:.cancel){}
-        } message:{Text(s.title)}
-        .confirmationDialog("已在 MultiPost 历史里确认需要重新发布？",isPresented:$resetConfirm){ Button("允许重新提交"){s.submitted=false;s.group="";UserDefaults.standard.removeObject(forKey:s.key)} }
+            Button("确认提交作品"){Task{await s.send()}};Button("取消",role:.cancel){}
+        } message:{Text("「\(s.title)」将提交到所选账号，平台审核后可能公开。")}
+        .confirmationDialog("已在 MultiPost 历史里确认需要重新发布？",isPresented:$resetConfirm){ Button("允许重新提交"){s.submitted=false;s.group="";UserDefaults.standard.removeObject(forKey:s.key)}; Button("取消",role:.cancel){} } message:{Text("再次提交可能产生重复作品。")}
     }
     private var config: some View {
         VStack(alignment:.leading,spacing:12){
-            Text("连接 MultiPost 桌面版").font(.headline)
-            Text("在桌面版登录抖音，到「设置 → 外部 API」开启服务，将本机端口和令牌填在这里。")
+            HStack {Text("发布设置").font(StudioTheme.title(24)); StudioHint(text:"在 MultiPost 桌面版的设置中启用外部 API，然后复制端口和令牌。")}
             Button("打开 MultiPost"){ let p=FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications/MultiPost.app")
                 if FileManager.default.fileExists(atPath:p.path){NSWorkspace.shared.open(p)}
                 else if !NSWorkspace.shared.launchApplication("MultiPost") && !NSWorkspace.shared.launchApplication("MultiPost Desktop"){NSWorkspace.shared.open(URL(string:"https://multipost.app/install")!)} }
             Toggle("也显示其他支持视频的平台账号",isOn:$s.allPlatforms)
                 .onChange(of:s.allPlatforms){_,value in UserDefaults.standard.set(value,forKey:"studio.allPlatforms")}
-            TextField("本机端口",text:$port);SecureField("访问令牌",text:$token)
+            LabeledContent("本机端口"){TextField("本机端口",text:$port).labelsHidden()};LabeledContent("访问令牌"){SecureField("访问令牌",text:$token).labelsHidden()}
             Text(s.status).font(.caption).foregroundStyle(.secondary)
             HStack { Spacer();Button("关闭"){settings=false};Button("保存并连接"){Task {
                 do { try StudioPost.configure(token:token.trimmingCharacters(in:.whitespacesAndNewlines),port:Int(port) ?? 0);await s.refreshAccounts()

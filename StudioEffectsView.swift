@@ -15,7 +15,7 @@ struct StudioEffectsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             HStack {
-                Text("混音效果").font(.title2.bold())
+                Text("混音效果").font(StudioTheme.title(26))
                 Spacer()
                 Menu("载入预设") {
                     ForEach(StudioVoice.factory + stored) { p in Button(p.name) { preset = p } }
@@ -31,18 +31,18 @@ struct StudioEffectsView: View {
                 }
             }
             Grid(alignment: .leading) {
-                GridRow { Text("混响"); Slider(value: $preset.hall, in: 0...1.5); Text(preset.hall, format: .percent.precision(.fractionLength(0))) }
-                GridRow { Text("压缩"); Slider(value: $preset.compression, in: 0...1.5); Text(preset.compression, format: .percent.precision(.fractionLength(0))) }
-                GridRow { Text("齿音抑制"); Slider(value: $preset.deEss, in: 0...1.5); Text(preset.deEss, format: .percent.precision(.fractionLength(0))) }
-                GridRow { Text("高频明亮度"); Slider(value: $preset.airDB, in: -3...6, step: 0.5); Text(String(format:"%+.1f dB",preset.airDB)) }
-                GridRow { Text("回声"); Slider(value: $preset.echo, in: 0...1.5); Text(preset.echo, format: .percent.precision(.fractionLength(0))) }
-                GridRow { Text("人声音量"); Slider(value: $preset.voiceDB, in: -6...6, step: 0.5); Text(String(format: "%+.1f dB", preset.voiceDB)) }
+                GridRow { Text("混响"); Slider(value: $preset.hall, in: 0...1.5).accessibilityLabel("混响"); Text(preset.hall, format: .percent.precision(.fractionLength(0))) }
+                GridRow { Text("压缩"); Slider(value: $preset.compression, in: 0...1.5).accessibilityLabel("压缩"); Text(preset.compression, format: .percent.precision(.fractionLength(0))) }
+                GridRow { Text("齿音抑制"); Slider(value: $preset.deEss, in: 0...1.5).accessibilityLabel("齿音抑制"); Text(preset.deEss, format: .percent.precision(.fractionLength(0))) }
+                GridRow { Text("高频明亮度"); Slider(value: $preset.airDB, in: -3...6, step: 0.5).accessibilityLabel("高频明亮度"); Text(String(format:"%+.1f dB",preset.airDB)) }
+                GridRow { Text("回声"); Slider(value: $preset.echo, in: 0...1.5).accessibilityLabel("回声"); Text(preset.echo, format: .percent.precision(.fractionLength(0))) }
+                GridRow { Text("人声音量"); Slider(value: $preset.voiceDB, in: -6...6, step: 0.5).accessibilityLabel("人声音量"); Text(String(format: "%+.1f dB", preset.voiceDB)) }
             }
             DisclosureGroup("Airwindows 内置效果") {
                 Grid(alignment: .leading) {
-                    GridRow { Text("DeEss 齿音"); Slider(value:$preset.awEss,in:0...1); Text(preset.awEss,format:.percent.precision(.fractionLength(0))) }
-                    GridRow { Text("Pressure5 压缩"); Slider(value:$preset.awComp,in:0...1); Text(preset.awComp,format:.percent.precision(.fractionLength(0))) }
-                    GridRow { Text("ToTape6 磁带"); Slider(value:$preset.awTape,in:0...1); Text(preset.awTape,format:.percent.precision(.fractionLength(0))) }
+                    GridRow { Text("DeEss 齿音"); Slider(value:$preset.awEss,in:0...1).accessibilityLabel("DeEss 齿音"); Text(preset.awEss,format:.percent.precision(.fractionLength(0))) }
+                    GridRow { Text("Pressure5 压缩"); Slider(value:$preset.awComp,in:0...1).accessibilityLabel("Pressure5 压缩"); Text(preset.awComp,format:.percent.precision(.fractionLength(0))) }
+                    GridRow { Text("ToTape6 磁带"); Slider(value:$preset.awTape,in:0...1).accessibilityLabel("ToTape6 磁带"); Text(preset.awTape,format:.percent.precision(.fractionLength(0))) }
                 }
             }
             Toggle("使用 KTake 自动修音", isOn: $preset.tune).disabled(preset.pre.contains { !$0.bypass && StudioCatalog.isTuner($0.name) })
@@ -53,7 +53,7 @@ struct StudioEffectsView: View {
                         Picker("主音",selection:$preset.pitchRoot) {ForEach(0..<12) { i in Text(StudioPitchMode.names[i]).tag(i) }}.frame(width:140)
                     }
                 }
-                HStack {Text("修音力度");Slider(value:$preset.pitchAmount,in:0...1);Text(preset.pitchAmount,format:.percent.precision(.fractionLength(0)))}
+                HStack {Text("修音力度");Slider(value:$preset.pitchAmount,in:0...1).accessibilityLabel("修音力度");Text(preset.pitchAmount,format:.percent.precision(.fractionLength(0)))}
             }
             Divider()
             Picker("插件通道", selection: $bus) { ForEach(StudioBus.allCases) { Text($0.rawValue).tag($0) } }.pickerStyle(.segmented)
@@ -70,15 +70,15 @@ struct StudioEffectsView: View {
             }
             ScrollView {
                 VStack(spacing: 6) {
-                    if preset[bus].isEmpty { Text("此通道沿用内置混音。可添加已安装的 AU 效果器。").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
+                    if preset[bus].isEmpty { Text("尚未添加插件").foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading) }
                     ForEach(Array(preset[bus].enumerated()), id: \.element.id) { i, slot in
                         HStack {
                             Button(slot.bypass ? "已旁通" : "已启用") { preset[bus][i].bypass.toggle() }
                             Text(slot.name).lineLimit(1)
                             Spacer()
                             Button("调节") { edit = slot }
-                            Button("↑") { preset[bus].swapAt(i,i-1) }.disabled(i == 0)
-                            Button("↓") { preset[bus].swapAt(i,i+1) }.disabled(i+1 == preset[bus].count)
+                            Button { preset[bus].swapAt(i,i-1) } label:{ Image(systemName:"arrow.up") }.accessibilityLabel("上移 "+slot.name).disabled(i == 0)
+                            Button { preset[bus].swapAt(i,i+1) } label:{ Image(systemName:"arrow.down") }.accessibilityLabel("下移 "+slot.name).disabled(i+1 == preset[bus].count)
                             Button("移除") { preset[bus].remove(at:i) }
                         }
                     }
@@ -89,7 +89,7 @@ struct StudioEffectsView: View {
                 Spacer()
                 Button("应用到混音") { do { try preset.remember(); dismiss() } catch { notice = error.localizedDescription } }.keyboardShortcut(.defaultAction)
             }
-        }.padding(22).frame(width: 600, height: 630)
+        }.padding(22).background(StudioTheme.canvas).preferredColorScheme(.light).tint(StudioTheme.accent).frame(width: 600, height: 630)
         .onAppear { components = StudioRack.scan() }
         .sheet(isPresented: $catalog, onDismiss: { components = StudioRack.scan() }) { StudioCatalog(preset: $preset) }
         .sheet(item: $edit) { slot in StudioParameterView(slot: slot) { updated in

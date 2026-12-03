@@ -28,11 +28,11 @@ struct StudioCatalog: View {
     }
     var body: some View {
         VStack(alignment:.leading,spacing:12) {
-            Text("流行人声 · 免费插件").font(.title2.bold())
-            Text("安装时勾选 Audio Unit（AU），回来点「重新扫描」。修音放在混响前，一次使用一种。").font(.callout)
+            Text("免费插件").font(StudioTheme.title(25))
+            StudioHint(text:"安装时勾选 Audio Unit，然后重新扫描。修音插件一次使用一种。")
             ScrollView { VStack(alignment:.leading,spacing:9) { ForEach(items) { item in
                 HStack {
-                    VStack(alignment:.leading) {Text(item.name).bold();Text(item.note).font(.caption).foregroundStyle(.secondary)}
+                    VStack(alignment:.leading) {Text(item.name).bold().help(item.note);}
                     Spacer()
                     if let unit=units.first(where:{Self.norm($0.name).contains(item.match)}) {
                         Button("加入"+item.bus.rawValue) {
@@ -45,6 +45,6 @@ struct StudioCatalog: View {
             } } }
             Text(status).font(.caption)
             HStack { Button("重新扫描"){units=StudioRack.scan();status="扫描到 \(units.count) 个 AU 效果器。"};Spacer();Button("完成"){dismiss()} }
-        }.padding(20).frame(width:590,height:520).onAppear{units=StudioRack.scan()}
+        }.padding(20).background(StudioTheme.canvas).preferredColorScheme(.light).frame(width:590,height:520).onAppear{units=StudioRack.scan()}
     }
 }

@@ -1,6 +1,6 @@
 [
   {
-    "name": "Anna · 贴耳主歌",
+    "name": "阿乡 · 贴耳主歌",
     "space": "room",
     "hall": 0.32,
     "echo": 0.08,
@@ -15,7 +15,7 @@
     "voiceDB": 0.4
   },
   {
-    "name": "Anna · 抒情副歌",
+    "name": "阿乡 · 抒情副歌",
     "space": "plate",
     "hall": 0.65,
     "echo": 0.25,
@@ -30,7 +30,7 @@
     "voiceDB": 0.7
   },
   {
-    "name": "Anna · 钢琴独白",
+    "name": "阿乡 · 钢琴独白",
     "space": "room",
     "hall": 0.23,
     "echo": 0.0,
@@ -45,7 +45,7 @@
     "voiceDB": 0.2
   },
   {
-    "name": "Anna · 暖声木吉他",
+    "name": "阿乡 · 暖声木吉他",
     "space": "room",
     "hall": 0.42,
     "echo": 0.12,
@@ -60,7 +60,7 @@
     "voiceDB": 0.35
   },
   {
-    "name": "Anna · 空气尾音",
+    "name": "阿乡 · 空气尾音",
     "space": "hall",
     "hall": 0.93,
     "echo": 0.36,
@@ -75,7 +75,7 @@
     "voiceDB": 0.4
   },
   {
-    "name": "Anna · 强声收束",
+    "name": "阿乡 · 强声收束",
     "space": "plate",
     "hall": 0.39,
     "echo": 0.08,
@@ -90,7 +90,7 @@
     "voiceDB": 0.1
   },
   {
-    "name": "Anna · 复古短回声",
+    "name": "阿乡 · 复古短回声",
     "space": "room",
     "hall": 0.38,
     "echo": 0.95,
@@ -105,7 +105,7 @@
     "voiceDB": 0.4
   },
   {
-    "name": "Anna · 梦幻慢拍",
+    "name": "阿乡 · 梦幻慢拍",
     "space": "hall",
     "hall": 1.2,
     "echo": 0.72,
@@ -120,7 +120,7 @@
     "voiceDB": 0.3
   },
   {
-    "name": "Anna · 手机清晰",
+    "name": "阿乡 · 手机清晰",
     "space": "room",
     "hall": 0.14,
     "echo": 0.03,
