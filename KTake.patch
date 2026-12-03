@@ -1,0 +1,303 @@
+--- a/Sources/KTVPro/AutomaticTakeMix.swift
++++ b/Sources/KTVPro/AutomaticTakeMix.swift
+@@ -27,10 +27,10 @@
+ 
+     deinit { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
+ 
+-    static func prepare(from plan: TakeMix, applyPitch: Bool = true, vocalTrimDB: Float = 0,
++    static func prepare(from plan: TakeMix, applyPitch: Bool = true, vocalTrimDB: Float = 0, preset: StudioPreset = .current,
+                         progress: @escaping @Sendable (Phase) -> Void = { _ in }) async throws -> AutomaticTakeMix {
+         let job = Task.detached(priority: .userInitiated) {
+-            try await render(plan, applyPitch: applyPitch, vocalTrimDB: vocalTrimDB, progress: progress)
++            try await render(plan, applyPitch: applyPitch, vocalTrimDB: vocalTrimDB, preset: preset, progress: progress)
+         }
+         return try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
+     }
+@@ -52,7 +52,7 @@
+         try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
+     }
+ 
+-    private static func render(_ plan: TakeMix, applyPitch: Bool, vocalTrimDB: Float,
++    private static func render(_ plan: TakeMix, applyPitch: Bool, vocalTrimDB: Float, preset: StudioPreset,
+                                progress: (Phase) -> Void) async throws -> AutomaticTakeMix {
+         let files = FileManager.default
+         let directory = files.temporaryDirectory.appendingPathComponent("KTake-auto-mix-\(UUID())", isDirectory: true)
+@@ -76,30 +76,46 @@
+         let reference = try await prepareReference(from: plan, in: directory)
+ 
+         progress(.tuning)
+-        try cleanVocal(dry, to: cleaned, profile: voice)
++        let custom = StudioVoice.find(preset)
++        if custom == nil { try cleanVocal(dry, to: cleaned, profile: voice) } else { try files.copyItem(at: dry, to: cleaned) }
+         try files.removeItem(at: dry)
+         let pitch: VocalPitchCorrection.Result
+         let analyzesPitch = applyPitch || reference != nil
+         if analyzesPitch {
+-            pitch = try VocalPitchCorrection.render(from: cleaned, to: tuned, noiseDB: voice.quietDB + voice.gainDB,
+-                                                     reference: reference, applyPitch: applyPitch)
++            pitch = try VocalPitchCorrection.render(from: cleaned, to: tuned, noiseDB: voice.quietDB + (custom == nil ? voice.gainDB : 0),
++                                                     reference: reference, applyPitch: applyPitch, mode: preset.pitchMode, root: preset.pitchRoot, amount: Float(preset.pitchAmount))
+         } else {
+             pitch = VocalPitchCorrection.Result()
+         }
+-        try processVocal(analyzesPitch ? tuned : cleaned, to: processed, profile: voice,
+-                         referenceDynamics: reference?.dynamicRangeDB)
++        let front = try await StudioVoice.front(analyzesPitch ? tuned : cleaned, preset: preset, directory: directory)
++        if let custom {
++            progress(.mixing)
++            try StudioVoice.render(front, to: bus, spec: custom, preset: preset, gain: Double(voice.gainDB))
++        } else {
++            try processVocal(front, to: processed, profile: voice,
++                             referenceDynamics: reference?.dynamicRangeDB, preset: preset)
++            progress(.mixing)
++            let beat = try detectBeat(backing)
++            try AutomaticMixDSP.renderHall(voice: processed, early: early, late: late, directory: directory)
++            try renderVocalBus(voice: processed, early: early, late: late, activity: cleaned, profile: voice,
++                               delaySeconds: beat.map { $0 / 2 } ?? reference?.echo?.seconds ?? 0.30, space: Float(preset.hall), echo: Float(preset.echo), to: bus)
++            for temporary in [processed, early, late] { try files.removeItem(at: temporary) }
++        }
+         if analyzesPitch { try files.removeItem(at: tuned) }
+-        progress(.mixing)
+-        let beat = try detectBeat(backing)
+-        try AutomaticMixDSP.renderHall(voice: processed, early: early, late: late, directory: directory)
+-        try renderVocalBus(voice: processed, early: early, late: late, activity: cleaned, profile: voice,
+-                           delaySeconds: beat.map { $0 / 2 } ?? reference?.echo?.seconds ?? 0.30, to: bus)
+-        for temporary in [processed, early, late] { try files.removeItem(at: temporary) }
+-        let balance = try balance(voice: bus, backing: backing, activity: cleaned,
+-                                  activityDB: voice.activityDB + voice.gainDB,
++        let vocalFX = try await StudioRack.process(bus, inserts: preset.vocal, folder: directory, label: "vocal")
++        let musicFX = try await StudioRack.process(backing, inserts: preset.music, folder: directory, label: "music")
++        let balance = try balance(voice: vocalFX, backing: musicFX, activity: cleaned,
++                                  activityDB: voice.activityDB + (custom == nil ? voice.gainDB : 0),
+                                   reference: reference, vocalTrimDB: vocalTrimDB.isFinite ? min(6, max(-6, vocalTrimDB)) : 0)
+         try files.removeItem(at: cleaned)
+-        try writeMaster(voice: bus, backing: backing, balance: balance, to: output)
++        if preset.master.contains(where: { !$0.bypass }) {
++            let intermediate = directory.appendingPathComponent("pre-master.wav")
++            try writeMaster(voice: vocalFX, backing: musicFX, balance: balance, to: intermediate)
++            let final = try await StudioRack.process(intermediate, inserts: preset.master, folder: directory, label: "master")
++            try StudioRack.finishMaster(final, to: output)
++        } else {
++            try writeMaster(voice: vocalFX, backing: musicFX, balance: balance, to: output)
++        }
+         try Task.checkCancellation()
+         for temporary in [backing, bus] { try files.removeItem(at: temporary) }
+         completed = true
+@@ -201,7 +217,7 @@
+         }
+     }
+ 
+-    private static func processVocal(_ source: URL, to destination: URL, profile: VoiceProfile, referenceDynamics: Float?) throws {
++    private static func processVocal(_ source: URL, to destination: URL, profile: VoiceProfile, referenceDynamics: Float?, preset: StudioPreset) throws {
+         let input = try open(source)
+         let output = try makeFloatFile(destination, format: input.processingFormat)
+         let buffer = try makeBuffer(input)
+@@ -211,7 +227,7 @@
+         var slow = AutomaticMixDSP.Envelope(attack: 0.035, release: 0.370, rate: 1000)
+         var color = AutomaticMixDSP.Filter.bell(4200, q: 0.83, db: 0.8)
+         var harsh = AutomaticMixDSP.Filter.bell(6000, q: 0.90, db: -0.85)
+-        var air = AutomaticMixDSP.Filter.shelf(13800, db: 4, slope: 0.85)
++        var air = AutomaticMixDSP.Filter.shelf(13800, db: Float(preset.airDB), slope: 0.85)
+         var saturation = AutomaticMixDSP.Saturation()
+         var essHigh = AutomaticMixDSP.Filter.highPass(4200)
+         var essLow = AutomaticMixDSP.Filter.lowPass(13300)
+@@ -229,7 +245,7 @@
+                 if control == 0 {
+                     let above = powerDB(power) - profile.compressorDB
+                     let knee = above > 2 ? above : powf(max(0, above + 2), 2) / 8
+-                    let desired = min(5.1, knee * 0.62) * strength
++                    let desired = min(5.1, knee * 0.62) * strength * Float(preset.compression)
+                     let reduction = quick.track(desired) * 0.72 + slow.track(desired) * 0.28
+                     compressionStep = (amplitude(-reduction) - compression) / 48
+                 }
+@@ -238,7 +254,7 @@
+                 let ess = essLow.process(essHigh.process(colored))
+                 let relative = sqrtf(essLevel.track(ess * ess)) / max(0.02, sqrtf(broadLevel.track(colored * colored)))
+                 if control == 0 {
+-                    let reduction = deEss.track(2.35 * AutomaticMixDSP.smooth((relative - 0.47) / 0.29))
++                    let reduction = deEss.track(Float(preset.deEss) * 2.35 * AutomaticMixDSP.smooth((relative - 0.47) / 0.29))
+                     deEssStep = (amplitude(-reduction) - deEssGain) / 48
+                 }
+                 deEssGain += deEssStep
+@@ -263,7 +279,7 @@
+     }
+ 
+     private static func renderVocalBus(voice: URL, early: URL, late: URL, activity: URL, profile: VoiceProfile,
+-                                       delaySeconds: Float, to destination: URL) throws {
++                                       delaySeconds: Float, space: Float, echo: Float, to destination: URL) throws {
+         let voice = try open(voice), early = try open(early), late = try open(late), activity = try open(activity)
+         let dry = try makeBuffer(voice), reflections = try makeBuffer(early), tail = try makeBuffer(late)
+         let meter = try makeBuffer(activity)
+@@ -306,8 +322,8 @@
+                             effectPower += SIMD4<Double>((l * l + r * r) * 0.5)
+                         }
+                     } else {
+-                        let mixed = SIMD2(repeating: direct) + first * send[0] + second * send[1]
+-                            + effect.echo * send[2] + effect.double * send[3]
++                        let mixed = SIMD2(repeating: direct) + first * (send[0] * space) + second * (send[1] * space)
++                            + effect.echo * (send[2] * echo) + effect.double * (send[3] * space)
+                         left[i] = mixed.x
+                         right[i] = mixed.y
+                     }
+--- a/Sources/KTVPro/ContentView.swift
++++ b/Sources/KTVPro/ContentView.swift
+@@ -12,6 +12,7 @@
+     @State private var seeking = false
+     @State private var seekPosition = 0.0
+     @State private var lyricSearch: LyricSearchContext?
++    @State private var studioTake: TakeReviewRequest?
+     @State private var takeReview: TakeReviewRequest?
+     @State private var lyricNavigator = false
+     @State private var musicDLSearch = false
+@@ -87,6 +88,14 @@
+                 autoFocusedDuringTake = false
+                 toggleFocusStage(false)
+             }
++        }
++        .onReceive(NotificationCenter.default.publisher(for: .init("studio.finishedTake"))) { event in
++            if let id = event.object as? UUID, let take = model.takes.first(where: { $0.id == id }) {
++                studioTake = model.beginTakeReview(take)
++            }
++        }
++        .sheet(item: $studioTake, onDismiss: { model.endTakeReview() }) { request in
++            StudioDesk(request: request)
+         }
+         .sheet(item: $lyricSearch) { context in
+             LyricSearchSheet(context: context) { record in
+--- a/Sources/KTVPro/KTVProApp.swift
++++ b/Sources/KTVPro/KTVProApp.swift
+@@ -14,14 +14,13 @@
+     }
+ }
+ 
+-@main
+ struct KTakeApp: App {
+     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+     @State private var model: SessionModel?
+     @State private var storageError: String?
+ 
+     var body: some Scene {
+-        Window("KTake", id: "studio") {
++        Window("声笺录唱", id: "studio") {
+             Group {
+                 if let model {
+                     ContentView(model: model)
+--- a/Sources/KTVPro/MusicDLSearchSheet.swift
++++ b/Sources/KTVPro/MusicDLSearchSheet.swift
+@@ -109,7 +109,7 @@
+         }
+     }
+ 
+-    private final class MessageBridge: NSObject, WKScriptMessageHandler {
++    @MainActor private final class MessageBridge: NSObject, WKScriptMessageHandler {
+         weak var browser: MusicDLBrowser?
+         init(browser: MusicDLBrowser) { self.browser = browser }
+ 
+--- a/Sources/KTVPro/SessionModel.swift
++++ b/Sources/KTVPro/SessionModel.swift
+@@ -1358,6 +1358,9 @@
+                 if !take.interrupted { self.status = "补录已单独保存，打开原录音即可比较。" }
+             }
+             if let issue = take.issue { self.errorMessage = issue }
++            if !take.interrupted && take.parentTakeID == nil && completion == nil {
++                NotificationCenter.default.post(name: .init("studio.finishedTake"), object: take.id)
++            }
+             completion?()
+         }
+     }
+--- a/Sources/KTVPro/TakeReviewSheet.swift
++++ b/Sources/KTVPro/TakeReviewSheet.swift
+@@ -410,7 +410,7 @@
+         }
+     }
+ 
+-    private func pause() { player.pause(); isPlaying = false }
++    func pause() { player.pause(); isPlaying = false }
+ 
+     func export() {
+         guard let mix, !isPreparing, !isExporting else { return }
+@@ -462,6 +462,7 @@
+ struct TakeReviewSheet: View {
+     @Environment(\.dismiss) private var dismiss
+     @StateObject private var model: TakeReviewModel
++    @State private var studioOpen = false
+     @State private var seeking = false
+     @State private var seekPosition = 0.0
+     private let cuePunch: (PracticeRange) -> Void
+@@ -527,6 +528,7 @@
+                 Text(model.exportNotice.isEmpty ? "混音为立体声 WAV；原始人声保留。" : model.exportNotice)
+                     .font(.caption).foregroundStyle(.secondary)
+                 Spacer()
++                Button("混音插件与视频…") { model.pause(); studioOpen = true }.disabled(model.isExporting)
+                 Button("关闭") { dismiss() }.keyboardShortcut(.cancelAction).disabled(model.isExporting)
+                 Button(exportTitle) { model.export() }
+                     .buttonStyle(.borderedProminent).disabled(!model.hasMix || model.isPreparing || model.isExporting)
+@@ -538,6 +540,7 @@
+         .task(id: BuildKey(delay: model.offsetMS, version: model.selectedPatchID)) { await model.prepare() }
+         .onDisappear { model.close() }
+         .interactiveDismissDisabled(model.isExporting)
++        .sheet(isPresented: $studioOpen) { StudioDesk(request: model.request, delay: model.offsetMS, patch: model.selectedPatchID) }
+     }
+ 
+     private var exportTitle: String {
+--- a/Sources/KTVPro/VocalPitchCorrection.swift
++++ b/Sources/KTVPro/VocalPitchCorrection.swift
+@@ -392,7 +392,7 @@
+                     gain: min(0.27, max(0.055, gains[gains.count / 2])))
+     }
+ 
+-    static func render(from source: URL, to destination: URL, noiseDB: Float, reference: Reference?, applyPitch: Bool) throws -> Result {
++    static func render(from source: URL, to destination: URL, noiseDB: Float, reference: Reference?, applyPitch: Bool, mode: StudioPitchMode = .reference, root: Int = 0, amount: Float = 1) throws -> Result {
+         let input = try AVAudioFile(forReading: source, commonFormat: .pcmFormatFloat32, interleaved: false)
+         let format = input.processingFormat
+         var settings = format.settings
+@@ -426,7 +426,7 @@
+             }
+             var corrected = original
+             try tune(original, into: &corrected, minimumLevel: powf(10, max(-58, noiseDB + 8) / 20),
+-                     reference: reference, applyPitch: applyPitch, sourceStart: sourceStart, core: start..<end, result: &result)
++                     reference: reference, applyPitch: applyPitch, mode: mode, root: root, amount: amount, sourceStart: sourceStart, core: start..<end, result: &result)
+             let offset = start - sourceStart
+             for i in 0..<min(previousTail.count, end - start) {
+                 let mix = Float(i) / Float(previousTail.count)
+@@ -446,7 +446,7 @@
+     }
+ 
+     private static func tune(_ original: [Float], into output: inout [Float], minimumLevel: Float,
+-                             reference: Reference?, applyPitch: Bool, sourceStart: Int, core: Range<Int>, result: inout Result) throws {
++                             reference: Reference?, applyPitch: Bool, mode: StudioPitchMode, root: Int, amount: Float, sourceStart: Int, core: Range<Int>, result: inout Result) throws {
+         var downsampled: [Float] = []
+         downsampled.reserveCapacity(original.count / decimation)
+         // Box average before decimation. YIN uses the low-frequency periodicity.
+@@ -514,7 +514,9 @@
+ 
+             let shift: Float
+             var suspect: Int?
+-            if let match, match.note != singer.note {
++            if mode != .reference {
++                shift = mode.shift(center: singer.center, root: root, count: singer.frames.count, spread: singer.spread)
++            } else if let match, match.note != singer.note {
+                 let distance = match.center - singer.center
+                 if singer.frames.count >= 7, match.coverage >= 0.66, abs(distance) >= 0.55 {
+                     suspect = match.note
+@@ -546,7 +548,7 @@
+                 shift = 0
+             }
+             var drift: [Float] = []
+-            if applyPitch, reference?.isIsolated == true, let match, match.coverage >= 0.69,
++            if applyPitch, mode == .reference, reference?.isIsolated == true, let match, match.coverage >= 0.69,
+                end - first >= 11, match.note == singer.note || shift != 0 {
+                 // A broad local average targets slow drift. Fast oscillation and the note edges keep their movement.
+                 drift = (first..<end).map { frame in
+@@ -562,8 +564,9 @@
+                 }
+                 if (drift.map(abs).max() ?? 0) < 0.10 { drift = [] }
+             }
+-            let applied = applyPitch && (shift != 0 || !drift.isEmpty)
+-                && synthesize(original, into: &output, pitches: pitches, first: first, end: end, shift: shift, drift: drift)
++            let strength = min(1, max(0, amount))
++            let applied = applyPitch && strength > 0 && (shift != 0 || !drift.isEmpty)
++                && synthesize(original, into: &output, pitches: pitches, first: first, end: end, shift: shift * strength, drift: drift.map { $0 * strength })
+             if applied, inCore { result.adjustedSpans += 1 }
+             if let suspect, inCore {
+                 result.append(Discrepancy(start: Double(overlapStart) / Double(rate), end: Double(overlapEnd) / Double(rate),
