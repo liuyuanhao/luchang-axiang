@@ -10,7 +10,7 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - name: Build both architectures from pinned source
         run: bash build-mac.sh
       - name: Run native installation and audio/video checks
@@ -18,10 +18,22 @@ jobs:
         run: |
           set -euo pipefail
           installers=(build-*/*.app)
-          resources="${installers[0]}/Contents/Resources"
-          bash "$resources/install.sh" --verify-only || {
-            log="$HOME/Library/Logs/ShengJian-install.log"
-            tail -n 100 "$log"
-            echo "::error::$(tail -n 16 "$log" | tr '\n' ' ' | cut -c1-3500)"
-            exit 1
-          }
+          bash Tests/check-install.sh "${installers[0]}"
+  packaged:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Verify the distributed installer and run its end-to-end checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^BUILD="\(.*\)"$/\1/p' install.sh)
+          mkdir "$RUNNER_TEMP/bundle"
+          ditto -x -k "downloads/Luchang-Axiang-$version-Mac.zip" "$RUNNER_TEMP/bundle"
+          apps=("$RUNNER_TEMP/bundle/"*.app)
+          bash Tests/check-install.sh "${apps[0]}"
