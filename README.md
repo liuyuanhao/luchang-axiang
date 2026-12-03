@@ -4,6 +4,8 @@
 
 ## 安装
 
+[下载 Mac 安装包](downloads/Luchang-Axiang-1.1.0-Mac.zip?raw=1)
+
 支持 macOS 14 及更新版本，包含 Apple 芯片和 Intel 两种构建。解压 Mac 安装包，打开「录唱 · 阿乡版安装器」。首次安装会联网下载 KTake 资源、FFmpeg 和 MultiPost。图形安装器使用临时签名，未经 Apple 公证。
 
 ## 常用操作
