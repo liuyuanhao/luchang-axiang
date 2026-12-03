@@ -3,30 +3,39 @@ set -euo pipefail
 R="$(cd "$(dirname "$0")" && pwd)"
 APPS="$HOME/Applications"
 DEST="$APPS/录唱 · 阿乡版.app"
-BUILD="1.1.0"
+BUILD="1.1.1"
+VERIFY_ONLY=0
+if [ "${1:-}" = --verify-only ]; then VERIFY_ONLY=1; fi
 LOG="$HOME/Library/Logs/ShengJian-install.log"
 CACHE="$HOME/Library/Caches/studio.shengjian.setup"
 mkdir -p "$APPS" "$CACHE" "$(dirname "$LOG")"
 exec 3>&1 >>"$LOG" 2>&1
 say(){ printf '%s\n' "$1"; printf 'STUDIO %s\n' "$1" >&3; }
 die(){ say "$1"; exit 1; }
-exec 4< /dev/null
+# Keep this descriptor open through the installation. The kernel releases the lock on exit.
+exec 9>"$CACHE/install.lock"
+/usr/bin/perl -e 'flock(STDIN, 6) or exit 1' <&9 || die "另一个安装器正在运行，请等它完成后再试。"
 if [ -d "$DEST" ] && [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$DEST/Contents/Info.plist" 2>/dev/null || true)" != "studio.shengjian.singer" ]; then die "用户应用程序目录中已有同名应用，请先核对。"; fi
-if [ -f "$DEST/Contents/Resources/StudioBuild" ] && [ "$(cat "$DEST/Contents/Resources/StudioBuild")" = "$BUILD" ] && /usr/bin/codesign --verify "$DEST"; then /usr/bin/open "$DEST"; exit 0; fi
 SYS=$(/usr/bin/sw_vers -productVersion); [ "${SYS%%.*}" -ge 14 ] || die "录唱工作台需要 macOS 14 或更新版本。"
 ARCH="$(uname -m)"
 if [ "$(sysctl -in sysctl.proc_translated 2>/dev/null || true)" = 1 ]; then ARCH=arm64; fi
 case "$ARCH" in arm64|x86_64) ;; *) die "此 Mac 的芯片暂不支持。";; esac
 PREBUILT="$R/compiled/$ARCH/KTake"
-if [ ! -f "$PREBUILT" ]; then
- if ! /usr/bin/xcode-select -p >/dev/null 2>&1 || ! /usr/bin/xcrun -f swiftc >/dev/null 2>&1; then
-    say "正在打开 Apple 命令行工具安装窗口…"; /usr/bin/xcode-select --install || true; exit 75
- fi
-fi
 STAGE=$(mktemp -d "$APPS/.shengjian-XXXXXXXX")
 MOUNT1="$STAGE/ktake-disk"; MOUNT2="$STAGE/post-disk"
-cleanup(){ /usr/bin/hdiutil detach "$MOUNT1" >/dev/null 2>&1 || true; /usr/bin/hdiutil detach "$MOUNT2" >/dev/null 2>&1 || true; case "$STAGE" in "$APPS"/.shengjian-*) /bin/rm -rf -- "$STAGE";; esac; }
+cleanup(){
+ local safe=1
+ for mount in "$MOUNT1" "$MOUNT2"; do
+   if /sbin/mount | /usr/bin/grep -Fq " on $mount ("; then /usr/bin/hdiutil detach "$mount" >/dev/null 2>&1 || safe=0; fi
+ done
+ if [ -d "$STAGE/previous.app" ] && [ ! -d "$DEST" ]; then
+   /bin/mv "$STAGE/previous.app" "$DEST" || { safe=0; say "旧版保存在 $STAGE/previous.app"; }
+ fi
+ if [ "$safe" = 1 ]; then case "$STAGE" in "$APPS"/.shengjian-*) /bin/rm -rf -- "$STAGE";; esac; fi
+}
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 fetch(){
  local url="$1" name="$2" digest="$3"
  local file="$CACHE/$name"
@@ -35,6 +44,12 @@ fetch(){
  [ "$(/usr/bin/shasum -a 256 "$STAGE/$name.part" | awk '{print $1}')" = "$digest" ] || die "下载文件校验失败：$name。请查看日志。"
  /bin/mv -f "$STAGE/$name.part" "$file"
 }
+install_studio(){
+if [ ! -f "$PREBUILT" ]; then
+ if ! /usr/bin/xcode-select -p >/dev/null 2>&1 || ! /usr/bin/xcrun -f swiftc >/dev/null 2>&1; then
+    say "正在打开 Apple 命令行工具安装窗口…"; /usr/bin/xcode-select --install || true; exit 75
+ fi
+fi
 say "正在准备 KTake 录唱资源…"
 fetch "https://github.com/rifflelin/ktake/releases/download/v0.10.18/KTake-0.10.18-macOS-universal.dmg" ktake-0.10.18.dmg 4e22b1aaa82594048d6bd286bafd105af1255bd4369f8fa84e73982911de9b0a
 mkdir "$MOUNT1";/usr/bin/hdiutil attach "$CACHE/ktake-0.10.18.dmg" -readonly -nobrowse -mountpoint "$MOUNT1"
@@ -87,8 +102,14 @@ wait "$CHECK_PID" || check_status=$?
 kill "$TIMER_PID" 2>/dev/null || true
 wait "$TIMER_PID" 2>/dev/null || true
 [ "$check_status" = 0 ] || die "录唱工作台的真机自检未通过，请查看日志中的具体项目。"
+if [ "$VERIFY_ONLY" = 1 ]; then say "安装包及录唱工作台自检通过。"; return 0; fi
 if [ -d "$DEST" ];then /bin/mv "$DEST" "$STAGE/previous.app"; fi
-if ! /bin/mv "$APP" "$DEST";then [ ! -d "$STAGE/previous.app" ] || /bin/mv "$STAGE/previous.app" "$DEST";die "安装目录不可写。";fi
+/bin/mv "$APP" "$DEST" || die "安装目录不可写。"
+}
+if [ "$VERIFY_ONLY" = 1 ] || [ "$(cat "$DEST/Contents/Resources/StudioBuild" 2>/dev/null || true)" != "$BUILD" ] || ! /usr/bin/codesign --verify --strict "$DEST"; then
+ install_studio
+fi
+if [ "$VERIFY_ONLY" = 1 ]; then exit 0; fi
 say "录唱工作台已安装，正在检查 MultiPost…"
 if [ ! -d "$APPS/MultiPost.app" ] && [ ! -d "/Applications/MultiPost.app" ] && [ ! -d "/Applications/MultiPost Desktop.app" ]; then
  install_post(){

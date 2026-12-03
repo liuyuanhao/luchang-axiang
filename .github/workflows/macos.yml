@@ -1,0 +1,22 @@
+name: macOS regression
+on:
+  push:
+    branches: [main, review/1.1.1]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: macos-15
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build both architectures from pinned source
+        run: bash build-mac.sh
+      - name: Run native installation and audio/video checks
+        shell: bash
+        run: |
+          set -euo pipefail
+          installers=(build-*/*.app)
+          resources="${installers[0]}/Contents/Resources"
+          bash "$resources/install.sh" --verify-only || { tail -n 100 "$HOME/Library/Logs/ShengJian-install.log"; exit 1; }
