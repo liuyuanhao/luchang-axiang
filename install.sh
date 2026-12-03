@@ -102,7 +102,10 @@ wait "$CHECK_PID" || check_status=$?
 kill "$TIMER_PID" 2>/dev/null || true
 wait "$TIMER_PID" 2>/dev/null || true
 [ "$check_status" = 0 ] || die "录唱工作台的真机自检未通过，请查看日志中的具体项目。"
-if [ "$VERIFY_ONLY" = 1 ]; then say "安装包及录唱工作台自检通过。"; return 0; fi
+if [ "$VERIFY_ONLY" = 1 ]; then
+ "$OUT" --studio-regression
+ say "安装包及录唱工作台自检通过。"; return 0
+fi
 if [ -d "$DEST" ];then /bin/mv "$DEST" "$STAGE/previous.app"; fi
 /bin/mv "$APP" "$DEST" || die "安装目录不可写。"
 }

@@ -1,3 +1,49 @@
+--- a/Sources/KTVPro/AutomaticTakeMix.swift
++++ b/Sources/KTVPro/AutomaticTakeMix.swift
+@@ -30,7 +30,7 @@
+     static func prepare(from plan: TakeMix, applyPitch: Bool = true, vocalTrimDB: Float = 0, preset: StudioPreset = .current,
+                         progress: @escaping @Sendable (Phase) -> Void = { _ in }) async throws -> AutomaticTakeMix {
+         let job = Task.detached(priority: .userInitiated) {
+-            try await render(plan, applyPitch: applyPitch, vocalTrimDB: vocalTrimDB, preset: preset, progress: progress)
++            try await render(plan, applyPitch: applyPitch && !preset.externalTunerActive, vocalTrimDB: vocalTrimDB, preset: preset, progress: progress)
+         }
+         return try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
+     }
+@@ -61,7 +61,8 @@
+         defer { if !completed { try? files.removeItem(at: directory) } }
+         let dry = directory.appendingPathComponent("dry.wav")
+         let backing = directory.appendingPathComponent("backing.wav")
+-        let cleaned = directory.appendingPathComponent("clean.caf")
++        let custom = StudioVoice.find(preset)
++        let cleaned = custom == nil ? directory.appendingPathComponent("clean.caf") : dry
+         let tuned = directory.appendingPathComponent("tuned.caf")
+         let processed = directory.appendingPathComponent("processed.caf")
+         let early = directory.appendingPathComponent("early.caf")
+@@ -76,9 +77,10 @@
+         let reference = try await prepareReference(from: plan, in: directory)
+ 
+         progress(.tuning)
+-        let custom = StudioVoice.find(preset)
+-        if custom == nil { try cleanVocal(dry, to: cleaned, profile: voice) } else { try files.copyItem(at: dry, to: cleaned) }
+-        try files.removeItem(at: dry)
++        if custom == nil {
++            try cleanVocal(dry, to:cleaned, profile:voice)
++            try files.removeItem(at:dry)
++        }
+         let pitch: VocalPitchCorrection.Result
+         let analyzesPitch = applyPitch || reference != nil
+         if analyzesPitch {
+@@ -117,7 +119,9 @@
+             try writeMaster(voice: vocalFX, backing: musicFX, balance: balance, to: output)
+         }
+         try Task.checkCancellation()
+-        for temporary in [backing, bus] { try files.removeItem(at: temporary) }
++        for temporary in try files.contentsOfDirectory(at:directory,includingPropertiesForKeys:nil) where temporary != output {
++            try files.removeItem(at:temporary)
++        }
+         completed = true
+         return AutomaticTakeMix(url: output, pitch: pitch, leadBalanceDB: balance.leadDB, usedSavedReference: reference?.isIsolated == true)
+     }
 --- a/Sources/KTVPro/ContentView.swift
 +++ b/Sources/KTVPro/ContentView.swift
 @@ -17,9 +17,10 @@
@@ -105,7 +151,7 @@
 +                                .padding(.horizontal,6).frame(height:48)
 +                                .overlay(alignment:.bottom){if page==tab {Rectangle().fill(accent).frame(height:2)}}
 +                        }.buttonStyle(.plain).accessibilityLabel(tab.rawValue)
-+                            .accessibilityAddTraits(tab==page ? .isSelected : []).disabled(model.isRecording || model.isRecordArmed || model.isFinalizing)
++                            .accessibilityAddTraits(tab==page ? .isSelected : []).disabled(tab != .home && (model.isRecording || model.isRecordArmed || model.isFinalizing))
 +                    }
 +                    Spacer()
 +                }.padding(.horizontal,34)
@@ -603,6 +649,65 @@
 -            .shadow(color: .black.opacity(0.45), radius: 4, x: 0, y: 2)
      }
  }
+--- a/Sources/KTVPro/RecordingWriter.swift
++++ b/Sources/KTVPro/RecordingWriter.swift
+@@ -18,6 +18,7 @@
+     }
+     private let state: OSAllocatedUnfairLock<State>
+     private let queue = DispatchQueue(label: "studio.ktvpro.recording", qos: .userInitiated)
++    private let accepted = DispatchGroup()
+     private var file: AVAudioFile?
+     let format: AVAudioFormat
+ 
+@@ -60,36 +61,34 @@
+                 state.accepting = false
+                 return nil
+             }
++            accepted.enter()
+             return buffer
+         }) else { return }
++        defer { accepted.leave() }
+         destination.frameLength = input.frameLength
+         guard let source = input.floatChannelData?[0], let target = destination.floatChannelData?[0] else {
+             state.withLock { $0.free.append(destination); $0.accepting = false; $0.issue = "无法读取麦克风音频。" }
+             return
+         }
+         target.update(from: source, count: Int(input.frameLength))
+-        // Enqueue while holding the state lock so finish cannot overtake an accepted buffer.
+-        state.withLock { state in
+-            guard state.accepting else { state.free.append(destination); return }
+-            queue.async { [self] in
+-                do {
+-                    try file?.write(from: destination)
+-                    self.state.withLock {
+-                        if $0.frames == 0 { $0.firstHostTime = hostTime }
+-                        $0.frames += AVAudioFramePosition(destination.frameLength)
+-                    }
+-                } catch {
+-                    self.state.withLock { $0.issue = "保存录音失败：\(error.localizedDescription)"; $0.accepting = false }
++        queue.async { [self] in
++            do {
++                try file?.write(from:destination)
++                self.state.withLock {
++                    if $0.frames == 0 { $0.firstHostTime = hostTime }
++                    $0.frames += AVAudioFramePosition(destination.frameLength)
+                 }
+-                self.state.withLock { $0.free.append(destination) }
++            } catch {
++                self.state.withLock { $0.issue = "保存录音失败：\(error.localizedDescription)"; $0.accepting = false }
+             }
++            self.state.withLock { $0.free.append(destination) }
+         }
+     }
+ 
+     func finish(_ completion: @escaping (Result) -> Void) {
+         state.withLock { state in
+             state.accepting = false
+-            queue.async { [self] in
++            accepted.notify(queue:queue) { [self] in
+                 file = nil // Flush and close the WAV before publishing it to the UI.
+                 let result = self.state.withLock { Result(frames: $0.frames, issue: $0.issue, firstHostTime: $0.firstHostTime) }
+                 DispatchQueue.main.async { completion(result) }
 --- a/Sources/KTVPro/SessionModel.swift
 +++ b/Sources/KTVPro/SessionModel.swift
 @@ -83,7 +83,7 @@
@@ -614,6 +719,29 @@
          if level.peakDB < -48 { return "输入很弱，请检查麦克风和增益。" }
          return String(format: "收到声音，峰值 %.1f dBFS。", level.peakDB)
      }
+@@ -1348,7 +1348,9 @@
+             }
+             take.interrupted = interrupted || result.issue != nil || result.frames == 0
+             take.issue = result.issue ?? (result.frames == 0 ? "没有收到麦克风音频，请检查设备和输入通道。" : interrupted ? reason ?? "音频设备发生变化，录音已提前结束。" : nil)
+-            do { try take.save(in: self.takesDirectory) } catch { self.errorMessage = "音频已保存，但录音信息保存失败：\(error.localizedDescription)" }
++            var metadataSaved = true
++            do { try take.save(in:self.takesDirectory) }
++            catch { metadataSaved=false; self.errorMessage="录音信息未能保存。人声文件在 \(take.url(in:self.takesDirectory).path) 。\(error.localizedDescription)" }
+             self.takes = Take.loadAll(in: self.takesDirectory)
+             self.isFinalizing = false
+             self.savePracticeSettings()
+@@ -1357,8 +1359,9 @@
+                 self.restorePunchWorkspace()
+                 if !take.interrupted { self.status = "补录已单独保存，打开原录音即可比较。" }
+             }
+-            if let issue = take.issue { self.errorMessage = issue }
+-            if !take.interrupted && take.parentTakeID == nil && completion == nil {
++            if !metadataSaved { self.status="请在「我的录音」中核对已保存的人声。" }
++            else if let issue = take.issue { self.errorMessage = issue }
++            if metadataSaved && !take.interrupted && take.parentTakeID == nil && completion == nil {
+                 NotificationCenter.default.post(name: .init("studio.finishedTake"), object: take.id)
+             }
+             completion?()
 --- a/Sources/KTVPro/StageVisuals.swift
 +++ b/Sources/KTVPro/StageVisuals.swift
 @@ -57,246 +57,13 @@
@@ -1078,3 +1206,29 @@
 +            .preferredColorScheme(.light).tint(StudioTheme.accent)
      }
  }
+--- a/Sources/KTVPro/Take.swift
++++ b/Sources/KTVPro/Take.swift
+@@ -1,4 +1,5 @@
+ import Foundation
++import AVFoundation
+ 
+ enum VocalRoom: String, Codable, CaseIterable, Sendable {
+     case room, plate, hall
+@@ -187,9 +188,16 @@
+         decoder.dateDecodingStrategy = .iso8601
+         let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+         return files.filter { $0.pathExtension == "json" }.compactMap {
+-            guard isRegularFile($0), let data = try? Data(contentsOf: $0), let take = try? decoder.decode(Take.self, from: data),
++            guard isRegularFile($0), let data = try? Data(contentsOf: $0), var take = try? decoder.decode(Take.self, from: data),
+                   take.isSafeFilename, $0.lastPathComponent == take.metadataURL(in: directory).lastPathComponent,
+                   isRegularFile(take.url(in: directory)) else { return nil }
++            // A crash or failed metadata write can leave the initial zero-duration snapshot.
++            if take.interrupted, take.duration == 0,
++               let audio = try? AVAudioFile(forReading:take.url(in:directory)), audio.length > 0,
++               audio.processingFormat.sampleRate > 0 {
++                take.duration = Double(audio.length) / audio.processingFormat.sampleRate
++                take.issue = "已从 WAV 恢复可读取的录音。"
++            }
+             return take
+         }.sorted { $0.createdAt > $1.createdAt }
+     }

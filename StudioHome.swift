@@ -108,12 +108,12 @@ struct StudioHome: View {
                     Text(model.inputs.first(where:{$0.id==model.inputID})?.name ?? "选择输入设备").lineLimit(1)
                     Spacer()
                     if model.microphoneEnabled { Text(String(format:"%.0f dBFS",model.meter.peakDB)).font(StudioTheme.digits(16)).accessibilityLabel("输入峰值 \(Int(model.meter.peakDB.isFinite ? model.meter.peakDB : -100)) 分贝") }
-                    icon("音频设备设置","slider.horizontal.3",action:openDevices)
+                    icon("音频设备设置","slider.horizontal.3",action:openDevices).disabled(model.isRecording || model.isRecordArmed || model.isFinalizing)
                 }.frame(minHeight:54)
                 if !model.takes.isEmpty {
                     Divider()
                     Text("最近录音").font(StudioTheme.title(22)).padding(.top,22).padding(.bottom,6)
-                    ForEach(Array(model.takes.sorted {$0.createdAt > $1.createdAt}.prefix(3))) { take in
+                    ForEach(Array(model.takes.prefix(3))) { take in
                         Button {review(take)} label:{
                             HStack(spacing:12) {
                                 Text(take.songName).lineLimit(1)

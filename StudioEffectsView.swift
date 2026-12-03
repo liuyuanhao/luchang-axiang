@@ -18,7 +18,8 @@ struct StudioEffectsView: View {
                 Text("混音效果").font(StudioTheme.title(26))
                 Spacer()
                 Menu("载入预设") {
-                    ForEach(StudioVoice.factory + stored) { p in Button(p.name) { preset = p } }
+                    ForEach(StudioVoice.factory) { p in Button(p.name) { preset = p } }
+                    ForEach(stored, id: \.name) { p in Button(p.name) { preset = p } }
                 }
             }
             HStack {
@@ -45,8 +46,8 @@ struct StudioEffectsView: View {
                     GridRow { Text("ToTape6 磁带"); Slider(value:$preset.awTape,in:0...1).accessibilityLabel("ToTape6 磁带"); Text(preset.awTape,format:.percent.precision(.fractionLength(0))) }
                 }
             }
-            Toggle("使用 KTake 自动修音", isOn: $preset.tune).disabled(preset.pre.contains { !$0.bypass && StudioCatalog.isTuner($0.name) })
-            if preset.tune {
+            Toggle("使用 KTake 自动修音", isOn: Binding(get:{preset.tune && !preset.externalTunerActive},set:{preset.tune=$0})).disabled(preset.externalTunerActive)
+            if preset.tune && !preset.externalTunerActive {
                 HStack {
                     Picker("修音依据", selection:$preset.pitchMode) { ForEach(StudioPitchMode.allCases, id:\.self) { Text($0.label).tag($0) } }.frame(maxWidth:240)
                     if preset.pitchMode == .major || preset.pitchMode == .minor {

@@ -19,4 +19,9 @@ jobs:
           set -euo pipefail
           installers=(build-*/*.app)
           resources="${installers[0]}/Contents/Resources"
-          bash "$resources/install.sh" --verify-only || { tail -n 100 "$HOME/Library/Logs/ShengJian-install.log"; exit 1; }
+          bash "$resources/install.sh" --verify-only || {
+            log="$HOME/Library/Logs/ShengJian-install.log"
+            tail -n 100 "$log"
+            echo "::error::$(tail -n 16 "$log" | tr '\n' ' ' | cut -c1-3500)"
+            exit 1
+          }

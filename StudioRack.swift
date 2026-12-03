@@ -73,6 +73,7 @@ struct StudioPreset: Codable, Equatable, Identifiable {
         get { switch bus { case .pre: return pre; case .vocal: return vocal; case .music: return music; case .master: return master } }
         set { switch bus { case .pre: pre = newValue; case .vocal: vocal = newValue; case .music: music = newValue; case .master: master = newValue } }
     }
+    var externalTunerActive: Bool { pre.contains { !$0.bypass && StudioCatalog.isTuner($0.name) } }
     private var updatedName: Self {
         var updated=self
         if let key=personal, key.hasPrefix("Anna · ") {
@@ -85,7 +86,10 @@ struct StudioPreset: Codable, Equatable, Identifiable {
     static var current: Self { (try? JSONDecoder().decode(Self.self, from: UserDefaults.standard.data(forKey: "studio.current") ?? Data()))?.updatedName ?? StudioVoice.factory.first ?? .natural }
     func remember() throws { UserDefaults.standard.set(try JSONEncoder().encode(self), forKey: "studio.current") }
     func save() throws {
-        var all = Self.saved.filter { $0.name != name }; all.append(self)
+        var copy = self
+        let saved = Self.saved
+        copy.id = saved.first(where: { $0.name == name })?.id ?? UUID()
+        var all = saved.filter { $0.name != name }; all.append(copy)
         UserDefaults.standard.set(try JSONEncoder().encode(all), forKey: "studio.presets")
         try remember()
     }

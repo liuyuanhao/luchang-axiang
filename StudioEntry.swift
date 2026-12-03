@@ -6,9 +6,13 @@ import AudioToolbox
 @main
 struct StudioEntry {
     @MainActor static func main() {
-        if !CommandLine.arguments.contains("--studio-check") { KTakeApp.main(); return }
+        let regression = CommandLine.arguments.contains("--studio-regression")
+        if !regression && !CommandLine.arguments.contains("--studio-check") { KTakeApp.main(); return }
         Task {
-            do { try await check(); print("studio-check OK"); exit(0) }
+            do {
+                if regression { try await StudioRegression.run() } else { try await check() }
+                print("studio-check OK"); exit(0)
+            }
             catch { fputs("studio-check: \(error.localizedDescription)\n",stderr); exit(1) }
         }
         RunLoop.main.run()
