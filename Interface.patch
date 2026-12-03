@@ -38,7 +38,7 @@
          }
          try Task.checkCancellation()
 -        for temporary in [backing, bus] { try files.removeItem(at: temporary) }
-+        for temporary in try files.contentsOfDirectory(at:directory,includingPropertiesForKeys:nil) where temporary != output {
++        for temporary in try files.contentsOfDirectory(at:directory,includingPropertiesForKeys:nil) where temporary.lastPathComponent != output.lastPathComponent {
 +            try files.removeItem(at:temporary)
 +        }
          completed = true

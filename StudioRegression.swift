@@ -41,6 +41,15 @@ enum StudioRegression {
         try require(abs(match.offset+0.64)<0.09,"摄像音轨偏移 \(match.offset)")
         let noAudio=try await StudioMedia.match(movie:silent,request:request,vocalStart:0,folder:root)
         try require(!noAudio.reliable && abs(noAudio.videoDuration-3)<0.06,"无声视频手动对齐")
+        let hdr=root.appendingPathComponent("hdr.mov")
+        _ = try StudioMedia.run(ff,base+["-t","2","-vf","format=yuv420p10le","-c:v","libx265","-preset","ultrafast","-x265-params","pools=1:frame-threads=1:colorprim=bt2020:transfer=arib-std-b67:colormatrix=bt2020nc","-tag:v","hvc1","-color_trc","arib-std-b67","-color_primaries","bt2020","-colorspace","bt2020nc",hdr.path],in:root)
+        let hdrInfo=try await StudioMedia.match(movie:hdr,request:request,vocalStart:0,folder:root)
+        let sdr=try await StudioMedia.render(file:hdrInfo,mix:dry,start:0.5,end:1.5,offset:0,center:0.5,folder:root)
+        let delivered=AVURLAsset(url:sdr)
+        let hdrClipDuration=try await delivered.load(.duration).seconds
+        let descriptions=try await delivered.loadTracks(withMediaType:.video).first?.load(.formatDescriptions)
+        let transfer=descriptions?.first.flatMap {CMFormatDescriptionGetExtension($0,extensionKey:kCMFormatDescriptionExtension_TransferFunction) as? String}
+        try require(abs(hdrClipDuration-1)<0.07 && transfer == AVVideoTransferFunction_ITU_R_709_2,"HLG 片段的 SDR 输出")
         let session=StudioSession(request,delay:0,patch:nil,exportDirectory:root.appendingPathComponent("exports"))
         session.preset=StudioVoice.factory[0]; session.movie=silent
         await session.process()

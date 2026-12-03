@@ -37,3 +37,4 @@ jobs:
           ditto -x -k "downloads/Luchang-Axiang-$version-Mac.zip" "$RUNNER_TEMP/bundle"
           apps=("$RUNNER_TEMP/bundle/"*.app)
           bash Tests/check-install.sh "${apps[0]}"
+          bash Tests/upgrade.sh "${apps[0]}"

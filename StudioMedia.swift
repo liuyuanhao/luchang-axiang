@@ -26,7 +26,11 @@ enum StudioMedia {
             Thread.sleep(forTimeInterval: 0.09)
         }
         p.waitUntilExit()
-        let data = try Data(contentsOf: log)
+        let reader = try FileHandle(forReadingFrom:log)
+        defer { try? reader.close() }
+        let bytes = try reader.seekToEnd()
+        try reader.seek(toOffset:bytes > 65536 ? bytes - 65536 : 0)
+        let data = try reader.readToEnd() ?? Data()
         guard p.terminationStatus == 0 else {
             let detail = String(decoding: data.suffix(800), as: UTF8.self)
             throw AppFailure(message: "\(executable.lastPathComponent) 处理失败。\(detail)")
@@ -80,47 +84,27 @@ enum StudioMedia {
         guard seek.isFinite, duration.isFinite, center.isFinite, seek >= -0.001, start >= 0,
               duration >= 0.25, seek + duration <= file.videoDuration + 0.001 else { throw AppFailure(message:"所选片段没有足够的重叠画面。") }
         let time = CMTime(seconds:file.videoStart + max(0,seek),preferredTimescale:60000)
-        var picture = file.movie
-        if hdr {
-            let range=CMTimeRange(start:time,duration:CMTime(seconds:duration,preferredTimescale:60000))
-            picture = try await sdrSource(av,track:track,range:range,folder:folder)
-        }
-        defer { if hdr { try? FileManager.default.removeItem(at:picture) } }
         let output = folder.appendingPathComponent(UUID().uuidString + ".mp4")
-        var args = ["-nostdin","-hide_banner","-loglevel","error"]
-        if !hdr { args += ["-seek_timestamp","1","-ss",String(time.seconds)] }
-        args += ["-i",picture.path,"-ss",String(start),"-i",mix.path,"-t",String(duration),"-map","0:v:0","-map","1:a:0"]
+        var args = ["-nostdin","-hide_banner","-loglevel","error","-seek_timestamp","1","-ss",String(time.seconds),
+                    "-i",file.movie.path,"-ss",String(start),"-i",mix.path,"-t",String(duration),"-map","0:v:0","-map","1:a:0"]
         let x = String(min(1,max(0,center)))
-        args += ["-vf","fps=30,crop=w='min(iw,max(2,trunc(ih*9/16/sar/2)*2))':h='min(ih,max(2,trunc(iw*sar*16/9/2)*2))':x=(iw-ow)*\(x):y=(ih-oh)/2,scale=1080:1920,setsar=1,format=yuv420p","-c:v","libx264","-crf","19","-preset","veryfast","-c:a","aac","-ar","48000","-ac","2","-b:a","192k","-map_metadata","-1","-movflags","+faststart",output.path]
+        var filters = "fps=30,crop=w='min(iw,max(2,trunc(ih*9/16/sar/2)*2))':h='min(ih,max(2,trunc(iw*sar*16/9/2)*2))':x=(iw-ow)*\(x):y=(ih-oh)/2,scale=1080:1920,setsar=1"
+        if hdr {
+            // Tone-map only the selected frames. Both bundled FFmpeg builds include libzimg.
+            let inputTransfer = transfer.contains("2084") ? "smpte2084" : "arib-std-b67"
+            let primaries = fmts.first.flatMap { CMFormatDescriptionGetExtension($0,extensionKey:kCMFormatDescriptionExtension_ColorPrimaries) as? String } ?? ""
+            let matrix = fmts.first.flatMap { CMFormatDescriptionGetExtension($0,extensionKey:kCMFormatDescriptionExtension_YCbCrMatrix) as? String } ?? ""
+            let inputPrimaries = primaries.contains("P3") ? "smpte432" : (primaries.contains("709") ? "709" : "2020")
+            let inputMatrix = matrix.contains("709") ? "709" : (matrix.contains("601") ? "170m" : "2020_ncl")
+            filters += ",zscale=pin=\(inputPrimaries):p=709:min=\(inputMatrix):m=gbr:tin=\(inputTransfer):t=linear:r=full:npl=100,format=gbrpf32le,tonemap=tonemap=mobius:desat=2,zscale=pin=709:p=709:tin=linear:t=709:min=gbr:m=709:r=limited"
+            args += ["-color_primaries","bt709","-color_trc","bt709","-colorspace","bt709","-color_range","tv"]
+        }
+        filters += ",format=yuv420p"
+        args += ["-vf",filters,"-c:v","libx264","-crf","19","-preset","veryfast","-c:a","aac","-ar","48000","-ac","2","-b:a","192k","-map_metadata","-1","-movflags","+faststart",output.path]
         do {
             let job = Task.detached(priority:.userInitiated) { try run(ff,args,in:folder) }
             _ = try await withTaskCancellationHandler { try await job.value } onCancel: { job.cancel() }
             return output
         } catch { try? FileManager.default.removeItem(at: output); throw error }
     }
-    private static func sdrSource(_ asset: AVURLAsset, track: AVAssetTrack, range: CMTimeRange, folder: URL) async throws -> URL {
-        let composition = AVMutableVideoComposition()
-        let natural = try await track.load(.naturalSize)
-        let transform = try await track.load(.preferredTransform)
-        let rect = CGRect(origin: .zero, size: natural).applying(transform).standardized
-        let scale = min(1.0, 1920/max(rect.width,rect.height))
-        composition.renderSize = CGSize(width: max(2,floor(rect.width*scale/2)*2), height: max(2,floor(rect.height*scale/2)*2))
-        composition.frameDuration = CMTime(value: 1,timescale: 30)
-        composition.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
-        composition.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
-        composition.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
-        let layer = AVMutableVideoCompositionLayerInstruction(assetTrack: track)
-        layer.setTransform(transform.concatenating(CGAffineTransform(translationX: -rect.minX,y: -rect.minY)).concatenating(CGAffineTransform(scaleX: scale,y: scale)), at: .zero)
-        let step = AVMutableVideoCompositionInstruction()
-        step.timeRange = CMTimeRange(start: .zero, duration: try await asset.load(.duration))
-        step.layerInstructions = [layer]; composition.instructions = [step]
-        guard let export = AVAssetExportSession(asset: asset,presetName: AVAssetExportPresetHighestQuality) else { throw AppFailure(message: "Mac 无法准备 HDR 转换。") }
-        let url = folder.appendingPathComponent("SDR-\(UUID()).mov")
-        export.outputURL = url; export.outputFileType = .mov; export.videoComposition = composition
-        export.timeRange = range
-        await withTaskCancellationHandler { await export.export() } onCancel: { export.cancelExport() }
-        guard export.status == .completed else { try? FileManager.default.removeItem(at: url); throw export.error ?? AppFailure(message: "iPhone HDR 转换失败。") }
-        return url
-    }
 }
-

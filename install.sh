@@ -95,7 +95,7 @@ done
 # Local health check exercises AVFoundation and the built-in AU effect on this Mac.
 "$OUT" --studio-check &
 CHECK_PID=$!
-( sleep 90; kill -TERM "$CHECK_PID" 2>/dev/null || true ) &
+/usr/bin/perl -e 'sleep 90; kill "TERM", $ARGV[0]' "$CHECK_PID" &
 TIMER_PID=$!
 check_status=0
 wait "$CHECK_PID" || check_status=$?
@@ -126,5 +126,5 @@ if [ ! -d "$APPS/MultiPost.app" ] && [ ! -d "/Applications/MultiPost.app" ] && [
  }
  (set -e; install_post) || say "录唱已安装；MultiPost 可从工作台的发布设置安装。"
 fi
-/usr/bin/open "$DEST"
+if [ "${1:-}" != --no-launch ]; then /usr/bin/open "$DEST"; fi
 

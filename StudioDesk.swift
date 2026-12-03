@@ -187,6 +187,8 @@ final class StudioSession: ObservableObject {
         let dest: URL
         do { dest=try await durableCopy(item.preview,title:item.title) }
         catch {status="保存成片失败。\(error.localizedDescription)";return}
+        guard ledger==key, item.preview==preview else {return}
+        guard UserDefaults.standard.string(forKey:ledger)==nil else {restoreAccount();return}
         submitted=true; group="unknown"
         UserDefaults.standard.set(group,forKey:ledger)
         do {

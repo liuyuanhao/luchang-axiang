@@ -1,0 +1,30 @@
+name: Publish verified Mac installer
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Publish the tested archive
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^BUILD="\(.*\)"$/\1/p' install.sh)
+          test "$GITHUB_REF_NAME" = "v$version"
+          commit=$(git rev-parse HEAD)
+          verified=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/macos.yml/runs?head_sha=$commit&status=success" --jq '.total_count')
+          test "$verified" -gt 0
+          archive="downloads/Luchang-Axiang-$version-Mac.zip"
+          digest=$(sha256sum "$archive" | cut -d' ' -f1)
+          notes="$RUNNER_TEMP/release.md"
+          printf '%s\n' '适用于 macOS 14 及更新版本，支持 Apple 芯片和 Intel。解压后双击「录唱 · 阿乡版安装器」。首次安装需要联网。此版本使用临时签名，未经 Apple 公证。' '' "SHA-256 · $digest" > "$notes"
+          gh release create "$GITHUB_REF_NAME" "$archive" --verify-tag --title "录唱 · 阿乡版 $version" --notes-file "$notes"
